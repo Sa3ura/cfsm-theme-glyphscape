@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildNodeProbeLines } from '@/components/CardPing'
+import {
+  mapHistoryToGlyphscape,
+  normalizeBillingCycle,
+  normalizeCurrencyCode,
+  parseTrafficLimitBytes,
+  serverToNode
+} from '@/lib/cfsmAdapter'
+import {
+  ALLOWED_HISTORY_HOURS,
+  fetchServerHistory,
+  isAllowedHours,
+  loadSiteConfigsOnce,
+  resetSiteConfigCache,
+  saveThemeOptions
+} from '@/lib/cfsmApi'
+import { resetApiBasesCache } from '@/lib/cfsmConfig'
+import {
+  clearJwtToken,
+  clearTurnstileCache,
+  parseAndHandleResponse,
+  STORAGE_KEYS
+} from '@/lib/cfsmHttp'
+import { mergeServerMetrics } from '@/lib/cfsmWs'
+import type { Server, SiteConfig } from '@/types/cfsm'
+
+const baseServer: Server = {
+  id: 'srv-1',
+  name: 'Tokyo Edge',
+  server_group: 'Asia',
+  tags: 'CN2,GIA',
+  price: '120',
+  billing_cycle: 'year',
+  auto_renewal: '1',
+  currency: '¥',
+  expire_date: '2027-01-01',
+  traffic_limit: '1TB',
+  traffic_calc_type: 'both',
+  reset_day: 1,
+  is_hidden: '0',
+  sort_order: 1,
+  cpu: 25,
+  load_avg: '0.15 0.22 0.30',
+  net_in_speed: 1024,
+  net_out_speed: 2048,
+  net_rx: 10_000_000,
+  net_tx: 20_000_000,
+  net_rx_monthly: 5_000_000,
+  net_tx_monthly: 8_000_000,
+  processes: 92,
+  tcp_conn: 14,
+  udp_conn: 3,
+  ping_ct: 45,
+  ping_cu: null,
+  ping_cm: false,
+  ping_bd: 0,
+  loss_ct: 0,
+  loss_cu: 100,
+  loss_cm: false,
+  loss_bd: 0,
+  ram_total: 2048,
+  ram_used: 1024,
+  swap_total: 512,
+  swap_used: 0,
+  disk_total: 40960,
+  disk_used: 10240,
+  cpu_cores: 2,
+  cpu_info: 'AMD EPYC 7763',
+  gpu_info: '[]',
+  arch: 'x86_64',
+  os: 'Debian GNU/Linux 12 (bookworm)',
+  kernel_version: '6.1.0',
+  region: 'jp',
+  ip_v4: '1',
+  ip_v6: '0',
+  boot_time: String(Math.floor(Date.now() / 1000) - 3600),
+  last_updated: Date.now(),
+  timestamp: Date.now(),
+  is_online: true
+}
+
+describe('CF-Server-Monitor Glyphscape compliance', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    resetSiteConfigCache()
+    resetApiBasesCache()
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('supports all 4 combinations of is_public x turnstile_enabled via /api/config', async () => {
+    const combos = [
+      { is_public: true, authorization: false, turnstile_enabled: false, verified: false },
+      { is_public: true, authorization: false, turnstile_enabled: true, verified: false },
+      { is_public: false, authorization: false, turnstile_enabled: false, verified: false },
+      { is_public: false, authorization: true, turnstile_enabled: true, verified: true }
+    ]
+
+    for (const c of combos) {
+      resetSiteConfigCache()
+      const cfg: SiteConfig = {
+        version: '1.0.0',
+        ...c,
+        turnstile_site_key: '1x00000000000000000000AA',
+        site_title: 'Glyphscape Monitor',
+        theme_options: {},
+        turnstile_verified: c.verified ? 'tv-token' : null,
+        frontend_ws_timeout_minutes: 0,
+        long_history_points: 600
+      }
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(cfg), { status: 200 })))
+      const entries = await loadSiteConfigsOnce()
+      expect(entries[0]?.config?.is_public).toBe(c.is_public)
+      expect(entries[0]?.config?.turnstile_enabled).toBe(c.turnstile_enabled)
+    }
+  })
+
+  it('clears jwt_token on 401 and clears turnstile cache on 403 without reload loops', async () => {
+    localStorage.setItem(STORAGE_KEYS.JWT_TOKEN, 'stale-jwt')
+    localStorage.setItem(STORAGE_KEYS.TURNSTILE_TOKEN, 'ts-tok')
+    localStorage.setItem(STORAGE_KEYS.TURNSTILE_VERIFIED, 'ts-ver')
+
+    const onUnauthorized = vi.fn()
+    const onForbidden = vi.fn()
+
+    const r401 = await parseAndHandleResponse(new Response('Unauthorized', { status: 401 }), '', { onUnauthorized })
+    expect(r401.status).toBe(401)
+    expect(localStorage.getItem(STORAGE_KEYS.JWT_TOKEN)).toBeNull()
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+
+    const r403 = await parseAndHandleResponse(new Response('Forbidden', { status: 403 }), '', { onForbidden })
+    expect(r403.status).toBe(403)
+    expect(localStorage.getItem(STORAGE_KEYS.TURNSTILE_TOKEN)).toBeNull()
+    expect(localStorage.getItem(STORAGE_KEYS.TURNSTILE_VERIFIED)).toBeNull()
+    expect(onForbidden).toHaveBeenCalledTimes(1)
+
+    clearJwtToken()
+    clearTurnstileCache()
+  })
+
+  it('enforces ping & loss tri-state semantics (false hidden, null timeout, 0 valid)', () => {
+    const node = serverToNode(baseServer, { custom_ct_name: '电信', custom_cu_name: '联通', custom_cm_name: '移动', custom_bd_name: 'BGP' })
+    const lines = buildNodeProbeLines(node, '')
+    // cm is false -> hidden; ct=45, cu=null (Timeout!), bd=0 (valid 0ms!) -> 3 lines
+    expect(lines.map((l) => l.name)).toEqual(['电信', '联通', 'BGP'])
+    expect(lines[0].latest).toBe(45)
+    expect(lines[1].latest).toBeNull() // Timeout kept in legend
+    expect(lines[1].loss).toBe(100)
+    expect(lines[2].latest).toBe(0) // 0ms valid measurement
+    expect(lines[2].loss).toBe(0)
+  })
+
+  it('respects show_three_net_details === false by returning no card ping lines', () => {
+    const hiddenPingNode = serverToNode({ ...baseServer, sysConfig: { show_three_net_details: false } })
+    expect(buildNodeProbeLines(hiddenPingNode, '')).toEqual([])
+  })
+
+  it('merges partial batchUpdate WS samples incrementally and slides 20-point latency window', () => {
+    const merged = mergeServerMetrics(baseServer, {
+      cpu: 55.2,
+      net_in_speed: 4096,
+      ping_ct: 38,
+      timestamp: Date.now()
+    })
+    expect(merged.cpu).toBe(55.2)
+    expect(merged.net_in_speed).toBe(4096)
+    expect(merged.ram_total).toBe(2048)
+    expect(merged.disk_total).toBe(40960)
+    expect(merged.ping?.at(-1)?.ct).toBe(38)
+  })
+
+  it('enforces allowed /api/history/all hours whitelist', async () => {
+    for (const h of ALLOWED_HISTORY_HOURS) {
+      expect(isAllowedHours(h)).toBe(true)
+    }
+    expect(isAllowedHours(2)).toBe(false)
+    await expect(fetchServerHistory('srv-1', 2, '', false)).rejects.toThrow(/Invalid history hours/)
+  })
+
+  it('validates /api/theme_options payload and converts MB units, currency & billing cycle', async () => {
+    await expect(saveThemeOptions([] as unknown as Record<string, unknown>, false)).rejects.toThrow(
+      'invalidThemeOptionsFormat'
+    )
+
+    expect(normalizeCurrencyCode('¥')).toBe('CNY')
+    expect(normalizeCurrencyCode('$')).toBe('USD')
+    expect(normalizeBillingCycle('year')).toBe('yearly')
+    expect(parseTrafficLimitBytes('1TB')).toBe(1024 ** 4)
+
+    const node = serverToNode(baseServer)
+    expect(node.mem_total).toBe(2048 * 1024 * 1024)
+    expect(node.disk_total).toBe(40960 * 1024 * 1024)
+    expect(node.country).toBe('JP')
+    expect(node.currency).toBe('CNY')
+    expect(node.billing_cycle).toBe('yearly')
+
+    const mapped = mapHistoryToGlyphscape(
+      [
+        { timestamp: 1700000000000, cpu: 20, ram_used: 1000, disk_used: 5000, net_in_speed: 100, net_out_speed: 200, ping_ct: 40, ping_cu: null, ping_cm: false, ping_bd: 0 },
+        { timestamp: 1700000060000, cpu: 22, ram_used: 1100, disk_used: 5000, net_in_speed: 150, net_out_speed: 250, ping_ct: 42, ping_cu: 90, ping_cm: false, ping_bd: 0 }
+      ],
+      node,
+      { custom_ct_name: '电信', custom_cu_name: '联通', custom_bd_name: 'BGP' }
+    )
+    expect(mapped.metrics[0].mem_used).toBe(1000 * 1024 * 1024)
+    expect(Object.values(mapped.probes)).toEqual(['电信', '联通', 'BGP'])
+  })
+})

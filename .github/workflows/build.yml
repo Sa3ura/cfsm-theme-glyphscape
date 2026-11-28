@@ -1,0 +1,86 @@
+name: Build and Deploy Theme to dist Branch
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-glyphscape-dist
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run typecheck & compliance tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build static theme bundle
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          TITLE: ${{ secrets.TITLE }}
+          BACKGROUND_IMAGE: ${{ secrets.BACKGROUND_IMAGE }}
+          CSP_API: ${{ secrets.CSP_API }}
+          CSP_STATIC: ${{ secrets.CSP_STATIC }}
+        run: |
+          if [ -n "$API_BASE" ] || [ -n "$TITLE" ] || [ -n "$BACKGROUND_IMAGE" ] || [ -n "$CSP_API" ] || [ -n "$CSP_STATIC" ]; then
+            npm run build:github-page
+          else
+            npm run build
+          fi
+          npm run validate:dist
+
+      - name: Commit build artifacts to dist branch (append history)
+        shell: bash
+        run: |
+          set -euo pipefail
+          COMMIT_MSG="$(git log -1 --pretty=%B)"
+          BUILD_TMP="$(mktemp -d)"
+          cp -r dist/. "$BUILD_TMP/"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin dist >/dev/null 2>&1; then
+            git fetch origin dist:dist
+            git checkout dist
+          else
+            git checkout --orphan dist
+          fi
+
+          # Remove previous tracked files on dist branch cleanly without wiping git history
+          git rm -rf --ignore-unmatch . >/dev/null 2>&1 || true
+          find . -maxdepth 1 ! -name '.' ! -name '.git' -exec rm -rf {} +
+
+          cp -r "$BUILD_TMP/." ./
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No artifact changes to commit."
+            exit 0
+          fi
+
+          git commit -m "$COMMIT_MSG"
+          git push origin dist
