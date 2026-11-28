@@ -5,7 +5,7 @@ import { daysLeft, deployed } from "@/components/NodeCard"
 import { Regions } from "@/components/Regions"
 import { SPEED_WINDOW, throughput, type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
-import { bytes, money, pct, rate } from "@/lib/format"
+import { bytes, money, pair, pct, percent, rate } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const STILL = matchMedia("(prefers-reduced-motion: reduce)")
@@ -158,11 +158,71 @@ function inOrder({ cny, usd, primary }: { cny: number; usd: number; primary: "CN
   return { first, second }
 }
 
-function Overview({ nodes, cost, rates, primary, onOpen }: {
+export type HeroPeak = "cpu" | "mem" | "net"
+
+type HeroPeakInfo = {
+  node: Node
+  value: number
+  label: string
+  text: string
+  hot: boolean
+  tip: string
+  rx?: number
+  tx?: number
+}
+
+function pickHeroPeak(online: Node[], metric: HeroPeak): HeroPeakInfo | null {
+  let best: HeroPeakInfo | null = null
+  for (const n of online) {
+    const m = n.metrics
+    if (!m) continue
+    if (metric === "mem") {
+      if (m.mem_total <= 0) continue
+      const memPct = percent(m.mem_used, m.mem_total)
+      if (!best || memPct > best.value) {
+        best = {
+          node: n,
+          value: memPct,
+          label: "内存最高",
+          text: pct(memPct.toFixed(1)),
+          hot: memPct >= 90,
+          tip: `内存 ${pair(m.mem_used, m.mem_total)}`,
+        }
+      }
+    } else if (metric === "net") {
+      const bw = m.net_rx + m.net_tx
+      if (!best || bw > best.value) {
+        best = {
+          node: n,
+          value: bw,
+          label: "带宽最高",
+          text: rate(bw),
+          hot: false,
+          tip: `总带宽 ${rate(bw)}`,
+          rx: m.net_rx,
+          tx: m.net_tx,
+        }
+      }
+    } else if (!best || m.cpu > best.value) {
+      best = {
+        node: n,
+        value: m.cpu,
+        label: "CPU 最高",
+        text: pct(m.cpu.toFixed(1)),
+        hot: m.cpu >= 90,
+        tip: `负载 ${m.load.map((v) => v.toFixed(2)).join(" ")}`,
+      }
+    }
+  }
+  return best
+}
+
+function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
   nodes: Node[]
   cost: boolean
   rates: Rates
   primary: "CNY" | "USD"
+  peak: HeroPeak
   onOpen?: (id: string) => void
 }) {
   const online = nodes.filter((n) => n.online)
@@ -170,10 +230,7 @@ function Overview({ nodes, cost, rates, primary, onOpen }: {
   const add = (pick: (n: Node) => number) => nodes.reduce((total, n) => total + pick(n), 0)
   const history = throughput(nodes.map((n) => n.id))
   const now = history.at(-1) ?? { rx: 0, tx: 0 }
-  const busiest = online.reduce<Node | null>(
-    (top, n) => (n.metrics && (!top || n.metrics.cpu > top.metrics!.cpu) ? n : top),
-    null,
-  )
+  const busiest = pickHeroPeak(online, peak)
 
   const spend = sum(nodes.flatMap((n) => {
     const amount = monthly(n)
@@ -205,22 +262,40 @@ function Overview({ nodes, cost, rates, primary, onOpen }: {
             {offline.length > 0 && <span className="text-hot"> · {offline.length} 台离线</span>}
           </span>
         </span>
-        {busiest?.metrics && (
-          <span className="flex min-w-0 max-w-full items-baseline gap-1">
-            <span className="shrink-0">CPU 最高</span>
+        {busiest && (
+          <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="shrink-0">{busiest.label}</span>
             {onOpen ? (
               <button
                 type="button"
-                onClick={() => onOpen(busiest.id)}
+                onClick={() => onOpen(busiest.node.id)}
                 className="min-w-0 max-w-[16rem] cursor-pointer truncate text-foreground underline-offset-4 hover:underline"
-                data-tip={`查看 ${busiest.name} 详情`}
+                data-tip={`查看 ${busiest.node.name} 详情`}
               >
-                {busiest.name}
+                {busiest.node.name}
               </button>
             ) : (
-              <span className="min-w-0 max-w-[16rem] truncate text-foreground">{busiest.name}</span>
+              <span className="min-w-0 max-w-[16rem] truncate text-foreground">{busiest.node.name}</span>
             )}
-            <span className={cn("tnum shrink-0", busiest.metrics.cpu >= 90 && "text-hot")}>{pct(busiest.metrics.cpu.toFixed(1))}</span>
+            {busiest.rx !== undefined && busiest.tx !== undefined ? (
+              <span
+                className="tnum inline-flex shrink-0 items-center gap-2 self-center whitespace-nowrap text-foreground"
+                data-tip={busiest.tip}
+              >
+                <span className="inline-flex items-center gap-0.5">
+                  <InIcon className="size-3 text-rx" />
+                  {rate(busiest.rx)}
+                </span>
+                <span className="inline-flex items-center gap-0.5">
+                  <OutIcon className="size-3 text-tx" />
+                  {rate(busiest.tx)}
+                </span>
+              </span>
+            ) : (
+              <span className={cn("tnum shrink-0", busiest.hot && "text-hot")} data-tip={busiest.tip}>
+                {busiest.text}
+              </span>
+            )}
           </span>
         )}
       </p>
@@ -293,7 +368,7 @@ function Overview({ nodes, cost, rates, primary, onOpen }: {
   )
 }
 
-export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, cost, rates, primary }: {
+export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, cost, rates, primary, peak = "cpu" }: {
   nodes: Node[]
   scope: Node[]
   region: string | null
@@ -304,6 +379,7 @@ export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, c
   cost: boolean
   rates: Rates
   primary: "CNY" | "USD"
+  peak?: HeroPeak
 }) {
   const showGlobe = globe && scope.some((n) => n.country)
   if (!summary && !showGlobe) return <div className="h-24" />
@@ -314,7 +390,7 @@ export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, c
         summary && showGlobe && "lg:grid-cols-[minmax(0,1fr)_auto]",
       )}
     >
-      {summary && <Overview nodes={nodes} cost={cost} rates={rates} primary={primary} onOpen={onOpen} />}
+      {summary && <Overview nodes={nodes} cost={cost} rates={rates} primary={primary} peak={peak} onOpen={onOpen} />}
       {showGlobe && <Regions nodes={scope} selected={region} onPick={onRegion} />}
     </section>
   )

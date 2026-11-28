@@ -1,67 +1,126 @@
 import type { LatencyWindowPoint, Server, WsMessage, WsSample } from '@/types/cfsm'
+import { isProbeHiddenValue } from './cfsmAdapter'
 import { getWsUrl, isSameOrigin } from './cfsmConfig'
 import { getJwtToken } from './cfsmHttp'
 
-function appendLatencyPoint(
-  existing: LatencyWindowPoint[] | undefined,
-  ts: number,
-  sampleData: Partial<Server>
-): LatencyWindowPoint[] | undefined {
-  const hasPingUpdate =
-    sampleData.ping_ct !== undefined ||
-    sampleData.ping_cu !== undefined ||
-    sampleData.ping_cm !== undefined ||
-    sampleData.ping_bd !== undefined
-  if (!hasPingUpdate) return existing
-  const base = Array.isArray(existing) ? existing : []
-  const lastTs = base.length ? base[base.length - 1].ts : 0
-  if (ts <= lastTs && base.length > 0) {
-    const updated = [...base]
-    const last = { ...updated[updated.length - 1] }
-    if (sampleData.ping_ct !== undefined) last.ct = sampleData.ping_ct
-    if (sampleData.ping_cu !== undefined) last.cu = sampleData.ping_cu
-    if (sampleData.ping_cm !== undefined) last.cm = sampleData.ping_cm
-    if (sampleData.ping_bd !== undefined) last.bd = sampleData.ping_bd
-    updated[updated.length - 1] = last
-    return updated
-  }
-  const nextPt: LatencyWindowPoint = { ts }
-  if (sampleData.ping_ct !== undefined) nextPt.ct = sampleData.ping_ct
-  if (sampleData.ping_cu !== undefined) nextPt.cu = sampleData.ping_cu
-  if (sampleData.ping_cm !== undefined) nextPt.cm = sampleData.ping_cm
-  if (sampleData.ping_bd !== undefined) nextPt.bd = sampleData.ping_bd
-  return [...base, nextPt].slice(-20)
+const LIVE_WINDOW_LIMIT = 24
+
+const WINDOW_PROBE_FIELDS: ReadonlyArray<{
+  windowKey: keyof Omit<LatencyWindowPoint, 'ts'>
+  pingField: keyof Server
+  lossField: keyof Server
+}> = [
+  { windowKey: 'ct', pingField: 'ping_ct', lossField: 'loss_ct' },
+  { windowKey: 'cu', pingField: 'ping_cu', lossField: 'loss_cu' },
+  { windowKey: 'cm', pingField: 'ping_cm', lossField: 'loss_cm' },
+  { windowKey: 'bd', pingField: 'ping_bd', lossField: 'loss_bd' },
+  { windowKey: 'node_1', pingField: 'ping_node_1', lossField: 'loss_node_1' },
+  { windowKey: 'node_2', pingField: 'ping_node_2', lossField: 'loss_node_2' },
+  { windowKey: 'node_3', pingField: 'ping_node_3', lossField: 'loss_node_3' },
+  { windowKey: 'node_4', pingField: 'ping_node_4', lossField: 'loss_node_4' },
+]
+
+type ProbeValue = number | null | false | undefined
+
+function normalizeTsMs(raw: unknown): number {
+  const n = Number(raw || 0)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return n < 1e12 ? n * 1000 : n
 }
 
-function appendLossPoint(
-  existing: LatencyWindowPoint[] | undefined,
+function appendMetricWindowPoint(
+  existingServer: Server,
+  sampleData: Partial<Server>,
   ts: number,
-  sampleData: Partial<Server>
+  windowProp: 'ping' | 'loss',
+  fieldProp: 'pingField' | 'lossField',
 ): LatencyWindowPoint[] | undefined {
-  const hasLossUpdate =
-    sampleData.loss_ct !== undefined ||
-    sampleData.loss_cu !== undefined ||
-    sampleData.loss_cm !== undefined ||
-    sampleData.loss_bd !== undefined
-  if (!hasLossUpdate) return existing
-  const base = Array.isArray(existing) ? existing : []
-  const lastTs = base.length ? base[base.length - 1].ts : 0
-  if (ts <= lastTs && base.length > 0) {
+  const hasUpdate = WINDOW_PROBE_FIELDS.some((entry) => sampleData[entry[fieldProp]] !== undefined)
+  const existingWindow = existingServer[windowProp]
+  if (!hasUpdate) return existingWindow
+
+  const tsMs = normalizeTsMs(ts) || Date.now()
+  let base = Array.isArray(existingWindow) ? existingWindow : []
+  if (base.length === 0) {
+    const seedTs = normalizeTsMs(existingServer.last_updated || existingServer.timestamp)
+    if (seedTs > 0 && seedTs < tsMs) {
+      const hasSeedVal = WINDOW_PROBE_FIELDS.some(
+        (entry) => !isProbeHiddenValue(existingServer[entry[fieldProp]] as ProbeValue),
+      )
+      if (hasSeedVal) {
+        const seedPt: LatencyWindowPoint = { ts: seedTs }
+        for (const entry of WINDOW_PROBE_FIELDS) {
+          const val = existingServer[entry[fieldProp]] as ProbeValue
+          if (!isProbeHiddenValue(val)) {
+            seedPt[entry.windowKey] = val as number | null
+          }
+        }
+        base = [seedPt]
+      }
+    }
+  }
+
+  const lastTs = base.length ? normalizeTsMs(base[base.length - 1].ts) : 0
+  if (tsMs <= lastTs && base.length > 0) {
     const updated = [...base]
     const last = { ...updated[updated.length - 1] }
-    if (sampleData.loss_ct !== undefined) last.ct = sampleData.loss_ct
-    if (sampleData.loss_cu !== undefined) last.cu = sampleData.loss_cu
-    if (sampleData.loss_cm !== undefined) last.cm = sampleData.loss_cm
-    if (sampleData.loss_bd !== undefined) last.bd = sampleData.loss_bd
+    for (const entry of WINDOW_PROBE_FIELDS) {
+      const val = sampleData[entry[fieldProp]] as ProbeValue
+      if (val !== undefined) {
+        last[entry.windowKey] = val as number | null | false
+      }
+    }
     updated[updated.length - 1] = last
     return updated
   }
-  const nextPt: LatencyWindowPoint = { ts }
-  if (sampleData.loss_ct !== undefined) nextPt.ct = sampleData.loss_ct
-  if (sampleData.loss_cu !== undefined) nextPt.cu = sampleData.loss_cu
-  if (sampleData.loss_cm !== undefined) nextPt.cm = sampleData.loss_cm
-  if (sampleData.loss_bd !== undefined) nextPt.bd = sampleData.loss_bd
-  return [...base, nextPt].slice(-20)
+
+  const nextPt: LatencyWindowPoint = { ts: tsMs }
+  for (const entry of WINDOW_PROBE_FIELDS) {
+    const sampleVal = sampleData[entry[fieldProp]] as ProbeValue
+    if (sampleVal !== undefined) {
+      nextPt[entry.windowKey] = sampleVal as number | null | false
+    } else {
+      const prevVal = existingServer[entry[fieldProp]] as ProbeValue
+      if (!isProbeHiddenValue(prevVal)) {
+        nextPt[entry.windowKey] = prevVal as number | null
+      }
+    }
+  }
+  return [...base, nextPt].slice(-LIVE_WINDOW_LIMIT)
+}
+
+/**
+ * Preserves accumulated live latency points across /api/servers snapshot refreshes
+ * when the backend disables `show_three_net_details` and returns empty `ping`/`loss` arrays.
+ */
+export function preserveLiveLatencyWindow(prev: Server | undefined, fresh: Server): Server {
+  if (!prev) return fresh
+  const needPing = (!fresh.ping || fresh.ping.length === 0) && Boolean(prev.ping?.length)
+  const needLoss = (!fresh.loss || fresh.loss.length === 0) && Boolean(prev.loss?.length)
+  if (!needPing && !needLoss) return fresh
+
+  const carried: Server = {
+    ...fresh,
+    ...(needPing ? { ping: prev.ping } : {}),
+    ...(needLoss ? { loss: prev.loss } : {}),
+  }
+  const ts = normalizeTsMs(fresh.last_updated || fresh.timestamp)
+  if (ts <= 0) return carried
+
+  const patch: Partial<Server> = { timestamp: ts }
+  for (const entry of WINDOW_PROBE_FIELDS) {
+    if (needPing && fresh[entry.pingField] !== undefined) {
+      ;(patch as Record<string, unknown>)[entry.pingField] = fresh[entry.pingField]
+    }
+    if (needLoss && fresh[entry.lossField] !== undefined) {
+      ;(patch as Record<string, unknown>)[entry.lossField] = fresh[entry.lossField]
+    }
+  }
+  return {
+    ...carried,
+    ...(needPing ? { ping: appendMetricWindowPoint(carried, patch, ts, 'ping', 'pingField') } : {}),
+    ...(needLoss ? { loss: appendMetricWindowPoint(carried, patch, ts, 'loss', 'lossField') } : {}),
+  }
 }
 
 /**
@@ -81,12 +140,12 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
   if (!next.last_updated && sampleData.timestamp) {
     next.last_updated = sampleData.timestamp
   }
-  const ts = Number(sampleData.timestamp || sampleData.last_updated || Date.now())
+  const ts = normalizeTsMs(sampleData.timestamp || sampleData.last_updated) || Date.now()
   if (!Array.isArray(sampleData.ping)) {
-    next.ping = appendLatencyPoint(existing.ping, ts, sampleData)
+    next.ping = appendMetricWindowPoint(existing, sampleData, ts, 'ping', 'pingField')
   }
   if (!Array.isArray(sampleData.loss)) {
-    next.loss = appendLossPoint(existing.loss, ts, sampleData)
+    next.loss = appendMetricWindowPoint(existing, sampleData, ts, 'loss', 'lossField')
   }
   return next
 }

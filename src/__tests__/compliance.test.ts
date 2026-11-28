@@ -23,7 +23,7 @@ import {
   parseAndHandleResponse,
   STORAGE_KEYS
 } from '@/lib/cfsmHttp'
-import { mergeServerMetrics } from '@/lib/cfsmWs'
+import { mergeServerMetrics, preserveLiveLatencyWindow } from '@/lib/cfsmWs'
 import { DEFAULTS, hydrateConfig, persistConfigToServer, sanitizeConfig } from '@/lib/config'
 import {
   FALLBACK_ICON_ATTR,
@@ -354,5 +354,93 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(body.theme_options.pond).toBe(true)
     expect(body.theme_options.scene).toBe('wraith')
     expect(body.theme_options.show_groups).toBe(false)
+  })
+
+  it('validates ping_style & empty_ping_mode and accumulates live WS curve points cleanly', () => {
+    const hydrated = hydrateConfig({
+      version: '1.0.0',
+      is_public: true,
+      authorization: false,
+      turnstile_enabled: false,
+      turnstile_site_key: '',
+      site_title: 'Test',
+      theme_options: {
+        ping_style: 'chart',
+        empty_ping_mode: 'info',
+        hero_peak: 'mem',
+      },
+      verified: true,
+      turnstile_verified: null,
+      frontend_ws_timeout_minutes: 0,
+      long_history_points: 120,
+    })
+    expect(hydrated.ping_style).toBe('chart')
+    expect(hydrated.empty_ping_mode).toBe('info')
+    expect(hydrated.hero_peak).toBe('mem')
+
+    const fallback = sanitizeConfig({
+      ping_style: 'invalid-style',
+      empty_ping_mode: 'unknown-mode',
+      hero_peak: 'disk',
+    })
+    expect(fallback.ping_style).toBe('blocks')
+    expect(fallback.empty_ping_mode).toBe('compact')
+    expect(fallback.hero_peak).toBe('cpu')
+    expect(sanitizeConfig({ hero_peak: 'net' }).hero_peak).toBe('net')
+
+    const t0 = Date.now() - 10_000
+    const initialHiddenWindow: Server = {
+      ...baseServer,
+      last_updated: t0,
+      timestamp: t0,
+      ping: [],
+      loss: [],
+      sysConfig: { show_three_net_details: false },
+    }
+
+    const t1 = t0 + 5_000
+    const afterWs = mergeServerMetrics(initialHiddenWindow, {
+      ping_ct: 42,
+      ping_cu: null,
+      ping_bd: 1,
+      timestamp: t1,
+    })
+    expect(afterWs.ping).toHaveLength(2)
+    expect(afterWs.ping?.[0]).toMatchObject({ ts: t0, ct: 45, cu: null, bd: 0 })
+    expect(afterWs.ping?.[1]).toMatchObject({ ts: t1, ct: 42, cu: null, bd: 1 })
+
+    const linesHidden = buildNodeProbeLines(serverToNode(afterWs), '')
+    expect(linesHidden.every((l) => l.slots.length === 0)).toBe(true)
+    expect(linesHidden[0].series).toEqual([
+      { ts: t0, value: 45 },
+      { ts: t1, value: 42 },
+    ])
+    expect(linesHidden[1].series).toEqual([
+      { ts: t0, value: null },
+      { ts: t1, value: null },
+    ])
+
+    const t2 = t1 + 5_000
+    const freshSnapshot: Server = {
+      ...baseServer,
+      ping_ct: 49,
+      last_updated: t2,
+      timestamp: t2,
+      ping: [],
+      loss: [],
+      sysConfig: { show_three_net_details: false },
+    }
+    const preserved = preserveLiveLatencyWindow(afterWs, freshSnapshot)
+    expect(preserved.ping).toHaveLength(3)
+    expect(preserved.ping?.[2]).toMatchObject({ ts: t2, ct: 49 })
+
+    // Normalizes second-precision WS timestamps alongside millisecond last_updated
+    const t3Sec = Math.floor((t2 + 5_000) / 1000)
+    const afterSecWs = mergeServerMetrics(preserved, {
+      ping_ct: 51,
+      timestamp: t3Sec,
+    })
+    expect(afterSecWs.ping).toHaveLength(4)
+    expect(afterSecWs.ping?.[3].ts).toBe(t3Sec * 1000)
   })
 })

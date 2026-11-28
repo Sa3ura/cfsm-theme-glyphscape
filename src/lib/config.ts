@@ -15,6 +15,9 @@ export type Config = {
   live_rates: boolean
   show_ping: boolean
   ping_probes: string
+  ping_style: 'blocks' | 'chart' | 'compact'
+  empty_ping_mode: 'compact' | 'info' | 'placeholder'
+  hero_peak: 'cpu' | 'mem' | 'net'
   pond: boolean
   scene: 'pond' | 'wraith'
   pond_feed: boolean
@@ -35,6 +38,9 @@ export const DEFAULTS: Config = {
   live_rates: true,
   show_ping: true,
   ping_probes: '',
+  ping_style: 'blocks',
+  empty_ping_mode: 'compact',
+  hero_peak: 'cpu',
   pond: true,
   scene: 'pond',
   pond_feed: true,
@@ -63,6 +69,21 @@ function normalizeFish(v: unknown): Config['pond_fish'] {
   return DEFAULTS.pond_fish
 }
 
+function normalizePingStyle(v: unknown): Config['ping_style'] {
+  if (v === 'blocks' || v === 'chart' || v === 'compact') return v
+  return DEFAULTS.ping_style
+}
+
+function normalizeEmptyPingMode(v: unknown): Config['empty_ping_mode'] {
+  if (v === 'compact' || v === 'info' || v === 'placeholder') return v
+  return DEFAULTS.empty_ping_mode
+}
+
+function normalizeHeroPeak(v: unknown): Config['hero_peak'] {
+  if (v === 'cpu' || v === 'mem' || v === 'net') return v
+  return DEFAULTS.hero_peak
+}
+
 function boolOrDefault(v: unknown, fallback: boolean): boolean {
   return typeof v === 'boolean' ? v : fallback
 }
@@ -87,6 +108,9 @@ export function sanitizeConfig(raw: Record<string, unknown> | undefined | null):
     live_rates: boolOrDefault(src.live_rates, DEFAULTS.live_rates),
     show_ping: boolOrDefault(src.show_ping, DEFAULTS.show_ping),
     ping_probes: strOrDefault(src.ping_probes, DEFAULTS.ping_probes),
+    ping_style: normalizePingStyle(src.ping_style),
+    empty_ping_mode: normalizeEmptyPingMode(src.empty_ping_mode),
+    hero_peak: normalizeHeroPeak(src.hero_peak),
     pond: boolOrDefault(src.pond, DEFAULTS.pond),
     scene: normalizeScene(src.scene),
     pond_feed: boolOrDefault(src.pond_feed, DEFAULTS.pond_feed),

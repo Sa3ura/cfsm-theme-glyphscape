@@ -13,6 +13,10 @@ export interface LatencyWindowPoint {
   cu?: number | null | false
   cm?: number | null | false
   bd?: number | null | false
+  node_1?: number | null | false
+  node_2?: number | null | false
+  node_3?: number | null | false
+  node_4?: number | null | false
 }
 
 export interface GpuItem {
@@ -137,6 +141,9 @@ export interface GlyphscapeThemeOptions {
   live_rates?: boolean
   show_ping?: boolean
   ping_probes?: string
+  ping_style?: 'blocks' | 'chart' | 'compact'
+  empty_ping_mode?: 'compact' | 'info' | 'placeholder'
+  hero_peak?: 'cpu' | 'mem' | 'net'
   pond?: boolean
   scene?: 'pond' | 'wraith'
   pond_feed?: boolean

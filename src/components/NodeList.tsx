@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from "react"
+import { useContext, useSyncExternalStore } from "react"
 
-import type { OpenNode } from "@/components/CardPing"
+import { PingConfig, type OpenNode } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { Flag } from "@/components/Flag"
 import { SearchIcon, ServerIcon } from "@/components/icons"
@@ -55,6 +55,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   const priced = price && nodes.some((n) => n.price > 0)
   const remarks = shown.some((n) => n.public_remark)
   const wide = useWide()
+  const { emptyMode } = useContext(PingConfig)
   const regionNodeBase = filters.region
     ? nodes.find((n) => (n.country ?? "").toUpperCase() === filters.region)?.apiBase
     : undefined
@@ -154,7 +155,14 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
           <NodeTable nodes={shown} price={priced} ping={ping} rates={rates} primary={primary} onOpen={onOpen} />
         </div>
       ) : (
-        <div className="grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" onPointerEnter={onPrefetch} onFocus={onPrefetch}>
+        <div
+          className={cn(
+            "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
+            emptyMode === "compact" ? "items-start" : "items-stretch",
+          )}
+          onPointerEnter={onPrefetch}
+          onFocus={onPrefetch}
+        >
           {shown.map((n) => (
             <NodeCard key={n.id} node={n} price={priced} remarks={remarks} rates={rates} primary={primary} onOpen={onOpen} />
           ))}

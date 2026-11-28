@@ -10,7 +10,7 @@ import type {
 } from '@/types/cfsm'
 import type { SiteConfigEntry } from './cfsmApi'
 import { fetchAllServers, fetchServerDetail } from './cfsmApi'
-import { CfsmWsManager, mergeServerMetrics } from './cfsmWs'
+import { CfsmWsManager, mergeServerMetrics, preserveLiveLatencyWindow } from './cfsmWs'
 import { serverToNode } from './cfsmAdapter'
 
 export type Metrics = {
@@ -208,8 +208,10 @@ export function useCfsmNodes({
       return null
     }
     setError(null)
-    commitServers(servers)
-    return servers
+    const prevByKey = new Map(serversRef.current.map((s) => [`${s._apiBase || ''}\0${s.id}`, s]))
+    const nextServers = servers.map((s) => preserveLiveLatencyWindow(prevByKey.get(`${s._apiBase || ''}\0${s.id}`), s))
+    commitServers(nextServers)
+    return nextServers
   }, [ready, primaryConfig, onAuthError, onTurnstileError, commitServers])
 
   const startWsForServers = useCallback((list: Server[], singleNodeId: string | null) => {

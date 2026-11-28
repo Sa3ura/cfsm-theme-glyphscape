@@ -292,7 +292,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
             )}
           </div>
 
-          <div className="mt-auto grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-4 text-xs">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-4 text-xs">
             <span className="tnum inline-flex items-center gap-1.5">
               <InIcon className="size-3 text-muted-foreground" />
               {m ? rate(m.net_rx) : "—"}

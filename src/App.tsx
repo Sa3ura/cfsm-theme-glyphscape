@@ -452,8 +452,10 @@ export default function App() {
       show: config.show_ping,
       probes: config.ping_probes,
       hours: primaryConfig?.latency_window?.hours ?? 2,
+      style: config.ping_style,
+      emptyMode: config.empty_ping_mode,
     }),
-    [config.show_ping, config.ping_probes, primaryConfig?.latency_window?.hours],
+    [config.show_ping, config.ping_probes, config.ping_style, config.empty_ping_mode, primaryConfig?.latency_window?.hours],
   )
 
   const [filters, setFilters] = useState<Filters>(() => {
@@ -664,6 +666,7 @@ export default function App() {
                 cost={config.show_price && config.show_cost && sorted.some((n) => n.price > 0)}
                 rates={rates}
                 primary={primary}
+                peak={config.hero_peak}
               />
             )
           )}
