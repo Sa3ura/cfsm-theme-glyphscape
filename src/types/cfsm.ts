@@ -161,6 +161,7 @@ export interface SiteConfig {
   node_3_name?: string
   node_4_name?: string
   site_title: string
+  favicon?: string
   preferred_theme?: string
   default_language?: string
   theme_options: GlyphscapeThemeOptions

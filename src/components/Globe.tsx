@@ -158,15 +158,27 @@ export function Globe({ markers, selected, onPick }: {
     const bucketLen = new Int32Array(BUCKETS)
     let cachedGrad: { key: string; halo: CanvasGradient; shade: CanvasGradient } | null = null
 
-    const resize = () => {
-      const size = Math.floor(canvas.clientWidth)
-      if (size < 40) return
-      const dpr = Math.min(devicePixelRatio || 1, 2)
-      view.size = size
-      canvas.width = Math.round(size * dpr)
-      canvas.height = Math.round(size * dpr)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      cachedGrad = null
+    const syncFleet = () => {
+      const { markers, selected } = live.current
+      const fleet = markers.map((m) => `${m.code}${m.count}`).join()
+      if (fleet !== view.fleet && markers.length) {
+        regions = regionsOf(markers)
+        const pick = selected ? markers.find((m) => m.code === selected) : undefined
+        const centre = pick
+          ? { lon: wrapLon(pick.lon), lat: clamp(pick.lat, -50, 50) }
+          : regions[0]
+        if (!view.fleet) {
+          view.lon = centre.lon
+          view.lat = centre.lat
+          aimed = selected
+          goal = null
+          coasting = false
+        } else if (!selected) {
+          goal = { lon: regions[0].lon, lat: regions[0].lat, omega: AIM_OMEGA }
+          coasting = false
+        }
+        view.fleet = fleet
+      }
     }
 
     /** A place on the Earth in the view's own frame: x right, y up, z towards the reader. */
@@ -387,6 +399,22 @@ export function Globe({ markers, selected, onPick }: {
       }
     }
 
+    const resize = () => {
+      const size = Math.floor(canvas.clientWidth)
+      if (size < 40) return
+      const dpr = Math.min(devicePixelRatio || 1, 2)
+      const w = Math.round(size * dpr)
+      const h = Math.round(size * dpr)
+      if (view.size === size && canvas.width === w && canvas.height === h) return
+      view.size = size
+      canvas.width = w
+      canvas.height = h
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      cachedGrad = null
+      syncFleet()
+      if (inView) draw(performance.now())
+    }
+
     const tick = (now: number) => {
       // Scheduled only while the globe is on screen: off it, the loop is
       // cancelled outright (see `seen` below) rather than woken every frame to
@@ -399,25 +427,7 @@ export function Globe({ markers, selected, onPick }: {
 
       // Cluster the fleet eastward and anchor on the largest group; on first load
       // face it (or the initially selected country) without an intro whip.
-      const fleet = markers.map((m) => `${m.code}${m.count}`).join()
-      if (fleet !== view.fleet && markers.length) {
-        regions = regionsOf(markers)
-        const pick = selected ? markers.find((m) => m.code === selected) : undefined
-        const centre = pick
-          ? { lon: wrapLon(pick.lon), lat: clamp(pick.lat, -50, 50) }
-          : regions[0]
-        if (!view.fleet) {
-          view.lon = centre.lon
-          view.lat = centre.lat
-          aimed = selected
-          goal = null
-          coasting = false
-        } else if (!selected) {
-          goal = { lon: regions[0].lon, lat: regions[0].lat, omega: AIM_OMEGA }
-          coasting = false
-        }
-        view.fleet = fleet
-      }
+      syncFleet()
 
       // Trigger a spring turn only when `selected` actually changes, so dragging
       // the globe while a country chip is active won't snap back on release.

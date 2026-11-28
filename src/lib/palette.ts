@@ -27,6 +27,7 @@ export const FADE = 560
 type Point = { x: number; y: number }
 
 let fading: ReturnType<typeof setTimeout> | undefined
+let paletteSwapSeq = 0
 
 
 /** Switches `toggle` in at once, everything held still. */
@@ -48,9 +49,14 @@ function atOnce(toggle: () => void) {
  */
 function crossFade(toggle: () => void): boolean {
   if (typeof document.startViewTransition !== "function") return false
+  const seq = ++paletteSwapSeq
   root.classList.add("palette-swap")
   const swap = document.startViewTransition(() => atOnce(toggle))
-  void swap.finished.finally(() => root.classList.remove("palette-swap"))
+  void swap.ready.catch(() => {})
+  void swap.updateCallbackDone.catch(() => {})
+  void swap.finished.catch(() => {}).finally(() => {
+    if (seq === paletteSwapSeq) root.classList.remove("palette-swap")
+  })
   return true
 }
 

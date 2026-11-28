@@ -30,6 +30,7 @@ import { applyPalette, applyScene, transitionPalette } from "@/lib/palette"
 import { preloadPond } from "@/lib/pond"
 import { preloadRealm } from "@/lib/realm"
 import { useRates } from "@/lib/rates"
+import { resolveSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
 import { cn } from "@/lib/utils"
 import type { SiteConfig } from "@/types/cfsm"
 
@@ -41,16 +42,6 @@ const WRAITH_ICON =
 
 const DEFAULT_ICON =
   'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="%238a8a8a"><rect x="2" y="9" width="3" height="5" rx="1"/><rect x="6.5" y="5" width="3" height="9" rx="1"/><rect x="11" y="2" width="3" height="12" rx="1"/></g></svg>'
-
-function ensureFavicon(href: string) {
-  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  if (!link) {
-    link = document.createElement("link")
-    link.rel = "icon"
-    document.head.appendChild(link)
-  }
-  if (link.getAttribute("href") !== href) link.href = href
-}
 
 function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
   document.title = [nodeName, siteName || "CF Server Monitor"].filter(Boolean).join(" · ")
@@ -123,22 +114,40 @@ function buildHashUrl(id: string | null, tab: DetailTab): string {
 
 const MOTION = matchMedia("(prefers-reduced-motion: reduce)")
 let landed: (() => void) | null = null
+let swapSeq = 0
+let swapTimer: ReturnType<typeof setTimeout> | undefined
 function swapPage(change: () => void) {
+  if (landed) {
+    const prev = landed
+    landed = null
+    clearTimeout(swapTimer)
+    prev()
+  }
   if (typeof document.startViewTransition !== "function" || MOTION.matches || document.hidden) {
     startTransition(change)
     return
   }
   const root = document.documentElement
+  const seq = ++swapSeq
   root.classList.add("route-swap")
   const swap = document.startViewTransition(
     () =>
       new Promise<void>((resolve) => {
-        landed = resolve
+        const finish = () => {
+          if (landed === finish) landed = null
+          clearTimeout(swapTimer)
+          resolve()
+        }
+        landed = finish
         startTransition(change)
-        setTimeout(resolve, 1000)
+        swapTimer = setTimeout(finish, 350)
       }),
   )
-  void swap.finished.finally(() => root.classList.remove("route-swap")).catch(() => {})
+  void swap.ready.catch(() => {})
+  void swap.updateCallbackDone.catch(() => {})
+  void swap.finished.catch(() => {}).finally(() => {
+    if (seq === swapSeq) root.classList.remove("route-swap")
+  })
 }
 
 function useNodeRoute() {
@@ -183,7 +192,7 @@ function useNodeRoute() {
       if (target.tagName === "H1" && !target.hasAttribute("tabindex")) target.tabIndex = -1
       target.focus({ preventScroll: true })
     }
-  }, [route.id])
+  }, [route.id, route.tab])
 
   const go = useCallback((next: string | null, tab: DetailTab = "resources") => {
     const from = current.current.id
@@ -414,11 +423,14 @@ export default function App() {
     sceneSeen.current = true
   }, [activeScene])
 
-  const iconHref =
+  const sceneIconHref =
     activeScene === "wraith" ? WRAITH_ICON : activeScene === "off" ? DEFAULT_ICON : KOI_ICON
-  useEffect(() => ensureFavicon(iconHref), [iconHref])
+  const [logoFailed, setLogoFailed] = useState(false)
+  useEffect(() => setLogoFailed(false), [primaryConfig?.favicon])
+  const { src: logoHref, isCustom: hasCustomLogo } = resolveSiteLogo(primaryConfig, sceneIconHref, logoFailed)
+  useEffect(() => syncDocumentFavicon(logoHref, hasCustomLogo), [logoHref, hasCustomLogo])
 
-  const rates = useRates(config.live_rates)
+  const rates = useRates(!configLoading && config.live_rates)
   const pingSettings = useMemo(
     () => ({
       show: config.show_ping,
@@ -553,7 +565,12 @@ export default function App() {
               className="mr-auto flex min-w-0 items-center gap-2.5 font-semibold transition-opacity hover:opacity-70"
               onClick={() => go(null)}
             >
-              <img src={iconHref} alt="" className="size-5 shrink-0 rounded-[4px]" />
+              <img
+                src={logoHref}
+                alt=""
+                onError={hasCustomLogo ? () => setLogoFailed(true) : undefined}
+                className="size-5 shrink-0 rounded-[4px] object-contain"
+              />
               <span className="truncate text-[15px]">{primaryConfig?.site_title || "CF Server Monitor"}</span>
             </button>
             <div data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="flex shrink-0 items-center gap-1">

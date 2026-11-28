@@ -5,6 +5,9 @@ import "@fontsource-variable/geist-mono/wght.css"
 
 import App from "./App.tsx"
 import "./index.css"
+import { getInitialInjectedLogo } from "./lib/siteLogo.ts"
+
+getInitialInjectedLogo()
 
 // Apply initial palette & scene class synchronously before first paint (CSP-safe replacement for external boot.js)
 ;(function bootstrapPalette() {

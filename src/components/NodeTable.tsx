@@ -8,8 +8,8 @@ import { convert, remaining, type Rates } from "@/lib/cost"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, uptime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-const COLUMNS_PING = "grid grid-cols-[minmax(10rem,2.2fr)_minmax(5.5rem,1fr)_minmax(6rem,1fr)_repeat(2,minmax(5.5rem,1fr))_minmax(6.5rem,1.15fr)_minmax(8rem,1.15fr)_minmax(7.5rem,1.15fr)_minmax(10rem,1.5fr)] items-center gap-x-4"
-const COLUMNS_NO_PING = "grid grid-cols-[minmax(12rem,2.4fr)_minmax(5.5rem,1fr)_minmax(6rem,1fr)_repeat(2,minmax(5.5rem,1fr))_minmax(6.5rem,1.15fr)_minmax(7.5rem,1.15fr)_minmax(10rem,1.5fr)] items-center gap-x-4"
+const COLUMNS_PING = "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3"
+const COLUMNS_NO_PING = "grid grid-cols-[minmax(11rem,2.3fr)_minmax(5rem,0.95fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.95fr))_minmax(6rem,1.1fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3"
 
 const Bar = memo(function Bar({ pct, foot }: { pct: number | null; foot?: string }) {
   if (pct === null) return <span className="text-muted-foreground">—</span>
@@ -36,8 +36,8 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
   const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
   return (
     <Card className="flex-col overflow-x-auto bg-card">
-      <div className={ping ? "min-w-[75rem]" : "min-w-[66rem]"}>
-        <div className={cn(columns, "border-b px-5 py-2.5 text-xs text-muted-foreground")}>
+      <div className={ping ? "min-w-[72rem]" : "min-w-[62rem]"}>
+        <div className={cn(columns, "border-b px-4 py-2.5 text-xs text-muted-foreground")}>
           <span>节点</span>
           <span>状态</span>
           <span>CPU</span>
@@ -83,7 +83,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(n.id))}
       className={cn(
         columns,
-        "cursor-pointer border-b px-5 py-3 transition-colors last:border-b-0 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset",
+        "cursor-pointer border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset",
         "[content-visibility:auto] [contain-intrinsic-block-size:auto_70px]",
         !n.online && "text-muted-foreground",
       )}

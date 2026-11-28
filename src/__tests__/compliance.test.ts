@@ -24,6 +24,13 @@ import {
   STORAGE_KEYS
 } from '@/lib/cfsmHttp'
 import { mergeServerMetrics } from '@/lib/cfsmWs'
+import {
+  FALLBACK_ICON_ATTR,
+  getInitialInjectedLogo,
+  resetInitialInjectedLogoCache,
+  resolveSiteLogo,
+  syncDocumentFavicon
+} from '@/lib/siteLogo'
 import type { Server, SiteConfig } from '@/types/cfsm'
 
 const baseServer: Server = {
@@ -209,5 +216,49 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     )
     expect(mapped.metrics[0].mem_used).toBe(1000 * 1024 * 1024)
     expect(Object.values(mapped.probes)).toEqual(['电信', '联通', 'BGP'])
+  })
+
+  it('captures Worker-injected logo and resolves custom favicon with fallback', () => {
+    document.head.innerHTML = ''
+    resetInitialInjectedLogoCache()
+
+    const injected = document.createElement('link')
+    injected.rel = 'icon'
+    injected.href = 'data:image/png;base64,abc'
+    document.head.appendChild(injected)
+
+    expect(getInitialInjectedLogo()).toBe('data:image/png;base64,abc')
+
+    const resolvedFromDom = resolveSiteLogo(null, 'fallback://koi', false)
+    expect(resolvedFromDom).toEqual({ src: 'data:image/png;base64,abc', isCustom: true })
+
+    syncDocumentFavicon('data:image/png;base64,abc', true)
+    expect(injected.getAttribute('href')).toBe('data:image/png;base64,abc')
+    expect(injected.hasAttribute(FALLBACK_ICON_ATTR)).toBe(false)
+
+    const resolvedExplicit = resolveSiteLogo({ favicon: 'https://cdn.example.com/logo.png' }, 'fallback://koi', false)
+    expect(resolvedExplicit).toEqual({ src: 'https://cdn.example.com/logo.png', isCustom: true })
+
+    syncDocumentFavicon('https://cdn.example.com/logo.png', true)
+    expect(injected.getAttribute('href')).toBe('https://cdn.example.com/logo.png')
+    expect(injected.hasAttribute(FALLBACK_ICON_ATTR)).toBe(false)
+
+    const resolvedFailed = resolveSiteLogo({ favicon: 'https://cdn.example.com/logo.png' }, 'fallback://koi', true)
+    expect(resolvedFailed).toEqual({ src: 'fallback://koi', isCustom: false })
+
+    document.head.innerHTML = ''
+    resetInitialInjectedLogoCache()
+    const fallbackEl = document.createElement('link')
+    fallbackEl.rel = 'icon'
+    fallbackEl.setAttribute(FALLBACK_ICON_ATTR, '1')
+    fallbackEl.href = 'fallback://koi'
+    document.head.appendChild(fallbackEl)
+
+    expect(getInitialInjectedLogo()).toBeNull()
+    expect(resolveSiteLogo(null, 'fallback://koi', false)).toEqual({ src: 'fallback://koi', isCustom: false })
+
+    syncDocumentFavicon('fallback://wraith', false)
+    expect(fallbackEl.getAttribute('href')).toBe('fallback://wraith')
+    expect(fallbackEl.getAttribute(FALLBACK_ICON_ATTR)).toBe('1')
   })
 })
