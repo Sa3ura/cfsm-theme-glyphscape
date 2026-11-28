@@ -30,7 +30,7 @@ import { applyPalette, applyScene, transitionPalette } from "@/lib/palette"
 import { preloadPond } from "@/lib/pond"
 import { preloadRealm } from "@/lib/realm"
 import { useRates } from "@/lib/rates"
-import { resolveSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
+import { resolveCustomSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
 import { cn } from "@/lib/utils"
 import type { SiteConfig } from "@/types/cfsm"
 
@@ -70,6 +70,13 @@ function stored(key: string): string | null {
 function store(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
+  } catch {
+    // ignore storage errors
+  }
+}
+function removeStored(key: string) {
+  try {
+    localStorage.removeItem(key)
   } catch {
     // ignore storage errors
   }
@@ -382,11 +389,15 @@ export default function App() {
   const [pickedScene, setPickedScene] = useState(() => stored("glyphscape:scene"))
   const [siteScene] = useState(() => stored("glyphscape:scene-site"))
   const scene: "pond" | "wraith" =
-    pickedScene === "pond" || pickedScene === "wraith" ? pickedScene : (config.scene ?? (siteScene === "wraith" ? "wraith" : "pond"))
+    pickedScene === "pond" || pickedScene === "wraith"
+      ? pickedScene
+      : configLoading && siteScene === "wraith"
+        ? "wraith"
+        : config.scene
 
   useEffect(() => {
-    store("glyphscape:scene-site", config.scene)
-  }, [config.scene])
+    if (!configLoading) store("glyphscape:scene-site", config.pond ? config.scene : "off")
+  }, [configLoading, config.pond, config.scene])
 
   const pickScene = (choice: SceneChoice) => {
     if (choice === "off") {
@@ -425,10 +436,15 @@ export default function App() {
 
   const sceneIconHref =
     activeScene === "wraith" ? WRAITH_ICON : activeScene === "off" ? DEFAULT_ICON : KOI_ICON
+  const customLogoHref = resolveCustomSiteLogo(primaryConfig)
+  const hasCustomLogo = Boolean(customLogoHref)
   const [logoFailed, setLogoFailed] = useState(false)
-  useEffect(() => setLogoFailed(false), [primaryConfig?.favicon])
-  const { src: logoHref, isCustom: hasCustomLogo } = resolveSiteLogo(primaryConfig, sceneIconHref, logoFailed)
-  useEffect(() => syncDocumentFavicon(logoHref, hasCustomLogo), [logoHref, hasCustomLogo])
+  useEffect(() => setLogoFailed(false), [customLogoHref])
+  const headerLogoHref = !logoFailed && customLogoHref ? customLogoHref : sceneIconHref
+  useEffect(
+    () => syncDocumentFavicon(customLogoHref ?? sceneIconHref, hasCustomLogo),
+    [customLogoHref, sceneIconHref, hasCustomLogo],
+  )
 
   const rates = useRates(!configLoading && config.live_rates)
   const pingSettings = useMemo(
@@ -455,27 +471,38 @@ export default function App() {
   )
   const selected = sorted.find((n) => n.id === open || n.rawId === open)
   const effectiveSort = filters.sort === "ping" && !config.show_ping ? "default" : filters.sort
+  const effectiveGroup = config.show_groups ? filters.group : null
   const pingRanks = usePingRanks(sorted, effectiveSort === "ping" && open === null, pingSettings)
   const query = useDeferredValue(filters.query)
   const view = useMemo(
-    () => narrow(sorted, { ...filters, sort: effectiveSort, query }, pingRanks),
-    [sorted, filters, effectiveSort, query, pingRanks],
+    () => narrow(sorted, { ...filters, group: effectiveGroup, sort: effectiveSort, query }, pingRanks),
+    [sorted, filters, effectiveGroup, effectiveSort, query, pingRanks],
   )
   const overview = useMemo(
-    () => (query ? narrow(sorted, { ...filters, sort: effectiveSort, query: "" }, pingRanks).shown : view.shown),
-    [sorted, filters, effectiveSort, query, pingRanks, view.shown],
+    () => (query ? narrow(sorted, { ...filters, group: effectiveGroup, sort: effectiveSort, query: "" }, pingRanks).shown : view.shown),
+    [sorted, filters, effectiveGroup, effectiveSort, query, pingRanks, view.shown],
   )
   const pickRegion = useCallback((region: string | null) => setFilters((f) => ({ ...f, region })), [])
 
   useEffect(() => {
-    if (nodes && (view.group !== filters.group || view.region !== filters.region)) {
+    if (!config.show_groups && filters.group !== null) {
+      setFilters((f) => ({ ...f, group: null }))
+      return
+    }
+    if (nodes && config.show_groups && (view.group !== filters.group || view.region !== filters.region)) {
       setFilters({ ...filters, group: view.group, region: view.region })
     }
-  }, [nodes, view.group, view.region, filters])
+  }, [nodes, config.show_groups, view.group, view.region, filters])
 
   useEffect(() => syncTitle(selected?.name, primaryConfig?.site_title), [selected?.name, primaryConfig?.site_title])
 
   const updateLocalConfig = useCallback((patch: Partial<Config>) => {
+    if (patch.scene !== undefined || patch.pond !== undefined) {
+      removeStored("glyphscape:scene")
+      removeStored("glyphscape:pond")
+      setPickedScene(null)
+      setShown(true)
+    }
     setConfig((prev) => {
       const next = sanitizeConfig({ ...prev, ...patch })
       writeLocalPrefs(next)
@@ -484,8 +511,17 @@ export default function App() {
   }, [])
 
   const handleSaveServerConfig = useCallback(async () => {
-    const res = await persistConfigToServer(config, primaryConfig, getApiBases()[0])
+    const primaryBase = getApiBases()[0]
+    const res = await persistConfigToServer(config, primaryConfig, primaryBase)
     if (res.status === 200 && res.data) {
+      const savedOpts = res.data.theme_options
+      setSites((prev) =>
+        prev.map((entry) =>
+          entry.config && (entry.baseUrl === primaryBase || entry.config === primaryConfig)
+            ? { ...entry, config: { ...entry.config, theme_options: savedOpts } }
+            : entry,
+        ),
+      )
       return { ok: true, message: "已保存至服务端" }
     }
     return { ok: false, message: res.error || "保存失败（需要管理员权限）" }
@@ -493,6 +529,10 @@ export default function App() {
 
   const handleResetLocalConfig = useCallback(() => {
     clearLocalPrefs()
+    removeStored("glyphscape:scene")
+    removeStored("glyphscape:pond")
+    setPickedScene(null)
+    setShown(true)
     setConfig(hydrateConfig(primaryConfig))
   }, [primaryConfig])
 
@@ -566,9 +606,9 @@ export default function App() {
               onClick={() => go(null)}
             >
               <img
-                src={logoHref}
+                src={headerLogoHref}
                 alt=""
-                onError={hasCustomLogo ? () => setLogoFailed(true) : undefined}
+                onError={hasCustomLogo && !logoFailed ? () => setLogoFailed(true) : undefined}
                 className="size-5 shrink-0 rounded-[4px] object-contain"
               />
               <span className="truncate text-[15px]">{primaryConfig?.site_title || "CF Server Monitor"}</span>
@@ -688,6 +728,7 @@ export default function App() {
                   onOpen={go}
                   onPrefetch={prefetchDetail}
                   toolbar={config.show_toolbar}
+                  showGroups={config.show_groups}
                   price={config.show_price}
                   ping={config.show_ping}
                   rates={rates}

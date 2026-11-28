@@ -25,7 +25,7 @@ function useWide() {
   )
 }
 
-export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filters, onFilters, onOpen, onPrefetch, toolbar, price, ping, rates, primary, view, onView }: {
+export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filters, onFilters, onOpen, onPrefetch, toolbar, showGroups = true, price, ping, rates, primary, view, onView }: {
   counts: Record<Status, number>
   nodes: Node[]
   groups: string[]
@@ -37,6 +37,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   onOpen: OpenNode
   onPrefetch?: () => void
   toolbar: boolean
+  showGroups?: boolean
   price: boolean
   ping: boolean
   rates: Rates
@@ -44,7 +45,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   view: View
   onView: (view: View) => void
 }) {
-  const narrowed = filters.group !== null || filters.region !== null || filters.query.trim() !== "" || filters.status !== null
+  const narrowed = (showGroups && filters.group !== null) || filters.region !== null || filters.query.trim() !== "" || filters.status !== null
   const states = STATUSES.filter(([key]) => counts[key] > 0 || filters.status === key)
   const tabs = [
     [null, "全部", nodes.length] as const,
@@ -67,7 +68,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
             {shown.length === nodes.length ? nodes.length : `${shown.length} / ${nodes.length}`}
           </span>
         </h2>
-        {groups.length > 0 && (
+        {showGroups && groups.length > 0 && (
           <div role="group" aria-label="分组" className="flex max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-secondary/70 p-0.5">
             {tabs.map(([value, label, count]) => (
               <button

@@ -6,6 +6,7 @@ export type Config = {
   show_summary: boolean
   show_globe: boolean
   show_toolbar: boolean
+  show_groups: boolean
   color_mode: 'auto' | 'light' | 'dark'
   footer: string
   show_price: boolean
@@ -25,6 +26,7 @@ export const DEFAULTS: Config = {
   show_summary: true,
   show_globe: true,
   show_toolbar: true,
+  show_groups: true,
   color_mode: 'auto',
   footer: '',
   show_price: true,
@@ -76,6 +78,7 @@ export function sanitizeConfig(raw: Record<string, unknown> | undefined | null):
     show_summary: boolOrDefault(src.show_summary, DEFAULTS.show_summary),
     show_globe: boolOrDefault(src.show_globe, DEFAULTS.show_globe),
     show_toolbar: boolOrDefault(src.show_toolbar, DEFAULTS.show_toolbar),
+    show_groups: boolOrDefault(src.show_groups, DEFAULTS.show_groups),
     color_mode: normalizeColorMode(src.color_mode),
     footer: strOrDefault(src.footer, DEFAULTS.footer),
     show_price: boolOrDefault(src.show_price, DEFAULTS.show_price),

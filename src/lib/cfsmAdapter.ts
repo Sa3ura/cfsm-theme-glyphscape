@@ -146,8 +146,8 @@ export function parseTags(tags?: string): string[] {
  * - null -> timeout (must keep visible in legend as Timeout!)
  * - 0+ -> valid numeric reading
  */
-export function isProbeHiddenValue(v: number | null | false | undefined): v is false | undefined {
-  return v === false || v === undefined
+export function isProbeHiddenValue(v: number | string | null | false | undefined): v is false | 'false' | '' | undefined {
+  return v === false || v === undefined || v === 'false' || v === ''
 }
 
 export interface CfsmCarrierMeta {

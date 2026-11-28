@@ -39,6 +39,8 @@ export function SettingsMenu({
     }
   }, [open])
 
+  const sceneSetting: "pond" | "wraith" | "off" = !config.pond ? "off" : config.scene
+
   const handleSave = async () => {
     setSaving(true)
     setNotice(null)
@@ -91,8 +93,9 @@ export function SettingsMenu({
               [
                 ["show_summary", "显示页首总览"],
                 ["show_globe", "显示点阵地球仪"],
+                ["show_groups", "显示节点分组"],
                 ["show_toolbar", "显示搜索与排序"],
-                ["show_ping", "显示三网延迟色块"],
+                ["show_ping", "显示三网延迟"],
                 ["show_price", "显示节点价格与剩余"],
                 ["show_cost", "显示总览月均支出"],
                 ["pond_feed", "池塘点击撒鱼食"],
@@ -110,6 +113,24 @@ export function SettingsMenu({
             ))}
 
             <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-muted-foreground">默认场景</span>
+              <div className="flex gap-1 rounded-md bg-secondary p-0.5">
+                {([["pond", "锦鲤"], ["wraith", "幽灵"], ["off", "关闭"]] as const).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onUpdate(val === "off" ? { pond: false } : { pond: true, scene: val })}
+                    className={`rounded px-2 py-0.5 text-[11px] ${
+                      sceneSetting === val ? "bg-card font-medium text-foreground shadow-xs" : "text-muted-foreground"
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">主要货币</span>
               <div className="flex gap-1 rounded-md bg-secondary p-0.5">
                 {(["CNY", "USD"] as const).map((cur) => (

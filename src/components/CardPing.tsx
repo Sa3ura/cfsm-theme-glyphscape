@@ -27,17 +27,25 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[s.length >> 1] : (s[(s.length >> 1) - 1] + s[s.length >> 1]) / 2
 }
 
+const toMetricNumber = (v: unknown): number | null | undefined => {
+  if (v === null) return null
+  if (isProbeHiddenValue(v as number | string | null | false | undefined)) return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.max(0, n) : undefined
+}
+
 export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
-  if (node.sysConfig?.show_three_net_details === false) return []
+  const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
   const carriers = getCfsmCarriers(node.siteConfig)
   const server = node.cfsmServer
-  const pingWindow = Array.isArray(node.cfsmPing) ? node.cfsmPing : []
-  const lossWindow = Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
+  const pingWindow = allowWindowBlocks && Array.isArray(node.cfsmPing) ? node.cfsmPing : []
+  const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
 
   const candidates = carriers.filter((c) => {
     const livePing = server[c.pingField] as number | null | false | undefined
     const liveLoss = server[c.lossField] as number | null | false | undefined
     const winHas =
+      allowWindowBlocks &&
       c.windowKey !== undefined &&
       pingWindow.some((pt) => !isProbeHiddenValue(pt[c.windowKey!]))
     return !isProbeHiddenValue(livePing) || !isProbeHiddenValue(liveLoss) || winHas
@@ -67,49 +75,30 @@ export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
     let slots: (number | null | undefined)[] = []
     let slotTimes: (number | undefined)[] = []
 
-    if (c.windowKey && pingWindow.length > 0) {
+    if (allowWindowBlocks && c.windowKey && pingWindow.length > 0) {
       const slice = pingWindow.slice(-20)
       const pad = Math.max(0, 20 - slice.length)
       slots = [
         ...Array<undefined>(pad).fill(undefined),
-        ...slice.map((pt) => {
-          const val = pt[c.windowKey!]
-          if (val === false || val === undefined) return undefined
-          if (val === null) return null
-          return Math.max(0, Number(val))
-        }),
+        ...slice.map((pt) => toMetricNumber(pt[c.windowKey!])),
       ]
       slotTimes = [
         ...Array<undefined>(pad).fill(undefined),
         ...slice.map((pt) => (Number.isFinite(pt.ts) ? Number(pt.ts) : undefined)),
       ]
-    } else if (!isProbeHiddenValue(livePing)) {
-      slots = [
-        ...Array<undefined>(19).fill(undefined),
-        livePing === null ? null : Math.max(0, Number(livePing)),
-      ]
-      slotTimes = [
-        ...Array<undefined>(19).fill(undefined),
-        node.last_seen > 0 ? node.last_seen * 1000 : undefined,
-      ]
     }
 
     // Determine latest reading (prefer explicit livePing when not false/undefined, else last window point)
-    let latest: number | null | undefined
-    if (!isProbeHiddenValue(livePing)) {
-      latest = livePing === null ? null : Math.max(0, Number(livePing))
-    } else if (c.windowKey && pingWindow.length > 0) {
-      const lastPt = pingWindow[pingWindow.length - 1]?.[c.windowKey]
-      latest = lastPt === false || lastPt === undefined ? undefined : lastPt === null ? null : Math.max(0, Number(lastPt))
+    let latest: number | null | undefined = toMetricNumber(livePing)
+    if (latest === undefined && allowWindowBlocks && c.windowKey && pingWindow.length > 0) {
+      latest = toMetricNumber(pingWindow[pingWindow.length - 1]?.[c.windowKey])
     }
 
-    let loss: number | null | undefined
-    if (!isProbeHiddenValue(liveLoss)) {
-      loss = liveLoss === null ? null : Math.max(0, Number(liveLoss))
-    } else if (c.windowKey && lossWindow.length > 0) {
+    let loss: number | null | undefined = toMetricNumber(liveLoss)
+    if (loss === undefined && allowWindowBlocks && c.windowKey && lossWindow.length > 0) {
       const vals = lossWindow
-        .map((pt) => pt[c.windowKey!])
-        .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+        .map((pt) => toMetricNumber(pt[c.windowKey!]))
+        .filter((v): v is number => typeof v === "number")
       if (vals.length > 0) {
         loss = vals[vals.length - 1]
       }
@@ -232,11 +221,41 @@ function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
   )
 }
 
+function CompactPingGrid({ lines, hours }: { lines: ProbeLine[]; hours: number }) {
+  return (
+    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+      {lines.map((line) => {
+        const lossNum = typeof line.loss === "number" ? line.loss : 0
+        const lossSuffix =
+          line.loss === null ? " · 丢包 超时" : lossNum > 0 ? ` · 丢包 ${lossNum.toFixed(1)} %` : ""
+        const summary = `${line.name} · 实时延迟（近 ${hours} 小时详细曲线请点击查看）${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
+        return (
+          <div key={line.key} className="flex min-w-0 items-center justify-between gap-2" data-tip={summary}>
+            <span className="truncate text-muted-foreground transition-colors group-hover/ping:text-foreground">
+              {line.name}
+            </span>
+            <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(line.latest))}>
+              {ms(line.latest)}
+              {line.loss === null ? (
+                <span className="ml-1 text-[10px] text-hot">丢</span>
+              ) : lossNum >= 1 ? (
+                <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
+              ) : null}
+            </span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export type OpenNode = (id: string, tab?: "resources" | "latency") => void
 
 /**
  * Node card latency block: strictly computed synchronously from /api/servers 20-point
  * sliding window & latest ping/loss fields. Never polls history API from cards.
+ * When `show_three_net_details` is off or `ping[]` is empty, renders compact live
+ * scalar readings without drawing fabricated history blocks.
  */
 export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
   const { show, probes, hours = 2 } = useContext(PingConfig)
@@ -244,6 +263,7 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
   const lines = buildNodeProbeLines(node, probes)
   if (!lines.length) return null
   const clickable = !!onOpen
+  const hasWindowBlocks = lines.some((l) => l.slots.length > 0)
 
   return (
     <div className="mt-3 border-t pt-2">
@@ -264,9 +284,21 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
           clickable && "group/ping -mx-1.5 -mb-1 cursor-pointer px-1.5 pb-1 transition-colors outline-none hover:bg-secondary/50 focus-visible:ring-[3px] focus-visible:ring-ring/50",
         )}
       >
-        {lines.map((l) => (
-          <ProbeRow key={l.key} line={l} hours={hours} />
-        ))}
+        {hasWindowBlocks ? (
+          lines.map((l) => {
+            const aligned =
+              l.slots.length > 0
+                ? l
+                : {
+                    ...l,
+                    slots: [...Array<undefined>(19).fill(undefined), l.latest],
+                    slotTimes: [...Array<undefined>(19).fill(undefined), node.last_seen > 0 ? node.last_seen * 1000 : undefined],
+                  }
+            return <ProbeRow key={l.key} line={aligned} hours={hours} />
+          })
+        ) : (
+          <CompactPingGrid lines={lines} hours={hours} />
+        )}
       </div>
     </div>
   )

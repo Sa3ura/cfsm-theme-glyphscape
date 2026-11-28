@@ -24,10 +24,13 @@ import {
   STORAGE_KEYS
 } from '@/lib/cfsmHttp'
 import { mergeServerMetrics } from '@/lib/cfsmWs'
+import { DEFAULTS, hydrateConfig, persistConfigToServer, sanitizeConfig } from '@/lib/config'
 import {
   FALLBACK_ICON_ATTR,
   getInitialInjectedLogo,
+  normalizeLogoHref,
   resetInitialInjectedLogoCache,
+  resolveCustomSiteLogo,
   resolveSiteLogo,
   syncDocumentFavicon
 } from '@/lib/siteLogo'
@@ -162,9 +165,27 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(lines[2].loss).toBe(0)
   })
 
-  it('respects show_three_net_details === false by returning no card ping lines', () => {
-    const hiddenPingNode = serverToNode({ ...baseServer, sysConfig: { show_three_net_details: false } })
-    expect(buildNodeProbeLines(hiddenPingNode, '')).toEqual([])
+  it('keeps live tri-state latency scalars when show_three_net_details === false without fabricating 20-block windows', () => {
+    const hiddenWindowNode = serverToNode({
+      ...baseServer,
+      ping: [{ ts: Date.now(), ct: 45, cu: null, cm: false, bd: 0 }],
+      sysConfig: { show_three_net_details: false }
+    })
+    const scalarLines = buildNodeProbeLines(hiddenWindowNode, '')
+    expect(scalarLines.map((l) => l.name)).toEqual(['电信', '联通', 'BGP'])
+    expect(scalarLines.every((l) => l.slots.length === 0)).toBe(true)
+    expect(scalarLines[0].latest).toBe(45)
+    expect(scalarLines[1].latest).toBeNull()
+    expect(scalarLines[2].latest).toBe(0)
+
+    const enabledWindowNode = serverToNode({
+      ...baseServer,
+      ping: [{ ts: Date.now(), ct: 45, cu: null, cm: false, bd: 0 }],
+      sysConfig: { show_three_net_details: true }
+    })
+    const blockLines = buildNodeProbeLines(enabledWindowNode, '')
+    expect(blockLines[0].slots).toHaveLength(20)
+    expect(blockLines[0].slots.at(-1)).toBe(45)
   })
 
   it('merges partial batchUpdate WS samples incrementally and slides 20-point latency window', () => {
@@ -260,5 +281,78 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     syncDocumentFavicon('fallback://wraith', false)
     expect(fallbackEl.getAttribute('href')).toBe('fallback://wraith')
     expect(fallbackEl.getAttribute(FALLBACK_ICON_ATTR)).toBe('1')
+
+    expect(normalizeLogoHref('data:application/octet-stream;base64,AAABAAE=')).toBe(
+      'data:image/x-icon;base64,AAABAAE='
+    )
+    expect(normalizeLogoHref('data:;base64,AAABAAE=')).toBe('data:image/x-icon;base64,AAABAAE=')
+
+    document.head.innerHTML = ''
+    resetInitialInjectedLogoCache()
+    const apple = document.createElement('link')
+    apple.setAttribute('rel', 'Apple-Touch-Icon')
+    apple.setAttribute('href', 'https://cdn.example.com/apple.png')
+    const shortcut = document.createElement('link')
+    shortcut.setAttribute('rel', 'Shortcut Icon')
+    shortcut.setAttribute('href', 'data:application/octet-stream;base64,AAABAAE=')
+    document.head.append(apple, shortcut)
+
+    expect(getInitialInjectedLogo()).toBe('data:image/x-icon;base64,AAABAAE=')
+    expect(resolveCustomSiteLogo(null)).toBe('data:image/x-icon;base64,AAABAAE=')
+    expect(resolveSiteLogo(null, 'fallback://koi', true)).toEqual({ src: 'fallback://koi', isCustom: false })
+
+    syncDocumentFavicon('data:image/x-icon;base64,AAABAAE=', true)
+    expect(shortcut.getAttribute('href')).toBe('data:image/x-icon;base64,AAABAAE=')
+    expect(shortcut.hasAttribute(FALLBACK_ICON_ATTR)).toBe(false)
+  })
+
+  it('hydrates and persists default scene (pond / wraith / off) via theme_options', async () => {
+    const wraithCfg = hydrateConfig({
+      version: '1.0.0',
+      is_public: true,
+      authorization: true,
+      turnstile_enabled: false,
+      turnstile_site_key: '',
+      site_title: 'Test',
+      theme_options: { pond: true, scene: 'wraith' },
+      verified: true,
+      turnstile_verified: null,
+      frontend_ws_timeout_minutes: 0,
+      long_history_points: 120
+    })
+    expect(wraithCfg.pond).toBe(true)
+    expect(wraithCfg.scene).toBe('wraith')
+
+    const offCfg = hydrateConfig({
+      version: '1.0.0',
+      is_public: true,
+      authorization: true,
+      turnstile_enabled: false,
+      turnstile_site_key: '',
+      site_title: 'Test',
+      theme_options: { pond: false, scene: 'pond', show_groups: false },
+      verified: true,
+      turnstile_verified: null,
+      frontend_ws_timeout_minutes: 0,
+      long_history_points: 120
+    })
+    expect(offCfg.pond).toBe(false)
+    expect(offCfg.scene).toBe('pond')
+    expect(offCfg.show_groups).toBe(false)
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, theme_options: wraithCfg, message: 'updateSuccess' }), {
+        status: 200
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await persistConfigToServer(sanitizeConfig({ ...DEFAULTS, pond: true, scene: 'wraith', show_groups: false }), null, '')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(String(init.body))
+    expect(body.theme_options.pond).toBe(true)
+    expect(body.theme_options.scene).toBe('wraith')
+    expect(body.theme_options.show_groups).toBe(false)
   })
 })

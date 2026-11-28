@@ -128,6 +128,7 @@ export interface GlyphscapeThemeOptions {
   show_summary?: boolean
   show_globe?: boolean
   show_toolbar?: boolean
+  show_groups?: boolean
   color_mode?: 'auto' | 'light' | 'dark'
   footer?: string
   show_price?: boolean
