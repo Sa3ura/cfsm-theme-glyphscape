@@ -556,11 +556,43 @@ function EmptyPingSlot({ node, mode }: { node: Node; mode: EmptyPingMode }) {
   )
 }
 
-function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
+export function alignProbeLineForBlocks(line: ProbeLine, lastSeenSec: number): ProbeLine {
+  if (line.slots.length > 0) return line
+  if (line.series.length > 0) {
+    const slice = line.series.slice(-20)
+    const pad = Math.max(0, 20 - slice.length)
+    const slots: (number | null | undefined)[] = [
+      ...Array<undefined>(pad).fill(undefined),
+      ...slice.map((pt) => pt.value),
+    ]
+    const slotTimes: (number | undefined)[] = [
+      ...Array<undefined>(pad).fill(undefined),
+      ...slice.map((pt) => pt.ts),
+    ]
+    const answered = slice.map((pt) => pt.value).filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+    return {
+      ...line,
+      slots,
+      slotTimes,
+      typical: median(answered),
+    }
+  }
+  return {
+    ...line,
+    slots: [...Array<undefined>(19).fill(undefined), line.latest],
+    slotTimes: [...Array<undefined>(19).fill(undefined), lastSeenSec > 0 ? lastSeenSec * 1000 : undefined],
+    typical: typeof line.latest === "number" && Number.isFinite(line.latest) ? line.latest : null,
+  }
+}
+
+function ProbeRow({ line, hours, realtimeOnly = false }: { line: ProbeLine; hours: number; realtimeOnly?: boolean }) {
   const lossNum = typeof line.loss === "number" ? line.loss : 0
   const lossSuffix =
     line.loss === null ? " · 丢包 超时" : lossNum > 0 ? ` · 丢包 ${lossNum.toFixed(1)} %` : ""
-  const summary = `近 ${hours} 小时窗口 · 常态 ${line.typical === null ? "—" : ms(line.typical)}${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
+  const windowLabel = realtimeOnly
+    ? `实时采样窗口（后台开启三网详情可看近 ${hours} 小时历史）`
+    : `近 ${hours} 小时窗口`
+  const summary = `${windowLabel} · 常态 ${line.typical === null ? "—" : ms(line.typical)}${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
 
   return (
     <div className="grid grid-cols-[4.25rem_minmax(0,1fr)_5.25rem] items-center gap-2 text-xs">
@@ -579,7 +611,7 @@ function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
           <span
             key={i}
             className="h-full min-w-0 flex-1 pr-px"
-            data-tip={`${hhmm(line.slotTimes[i])} · ${v === undefined ? "无数据" : ms(v)}`}
+            data-tip={`${v === undefined ? "未采样" : hhmm(line.slotTimes[i], realtimeOnly)} · ${v === undefined ? "无数据" : ms(v)}`}
           >
             <span className={cn("block h-full w-full rounded-[1px]", shade(v, line.typical))} />
           </span>
@@ -639,7 +671,6 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
   const lines = buildNodeProbeLines(node, probes)
   if (!lines.length) return <EmptyPingSlot node={node} mode={emptyMode} />
   const clickable = !!onOpen
-  const hasWindowBlocks = lines.some((l) => l.slots.length > 0)
   const realtimeOnly = node.sysConfig?.show_three_net_details === false
 
   return (
@@ -665,20 +696,15 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
           <SparkPingChart lines={lines} hours={hours} realtimeOnly={realtimeOnly} />
         ) : style === "compact" ? (
           <CompactPingGrid lines={lines} hours={hours} />
-        ) : hasWindowBlocks ? (
-          lines.map((l) => {
-            const aligned =
-              l.slots.length > 0
-                ? l
-                : {
-                    ...l,
-                    slots: [...Array<undefined>(19).fill(undefined), l.latest],
-                    slotTimes: [...Array<undefined>(19).fill(undefined), node.last_seen > 0 ? node.last_seen * 1000 : undefined],
-                  }
-            return <ProbeRow key={l.key} line={aligned} hours={hours} />
-          })
         ) : (
-          <CompactPingGrid lines={lines} hours={hours} />
+          lines.map((l) => (
+            <ProbeRow
+              key={l.key}
+              line={alignProbeLineForBlocks(l, node.last_seen)}
+              hours={hours}
+              realtimeOnly={realtimeOnly}
+            />
+          ))
         )}
       </div>
     </div>

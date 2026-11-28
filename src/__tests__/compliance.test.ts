@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildNodeProbeLines } from '@/components/CardPing'
+import { alignProbeLineForBlocks, buildNodeProbeLines } from '@/components/CardPing'
 import {
   mapHistoryToGlyphscape,
   normalizeBillingCycle,
@@ -177,6 +177,14 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(scalarLines[0].latest).toBe(45)
     expect(scalarLines[1].latest).toBeNull()
     expect(scalarLines[2].latest).toBe(0)
+
+    const alignedScalarOnly = alignProbeLineForBlocks(
+      { ...scalarLines[0], series: [] },
+      hiddenWindowNode.last_seen,
+    )
+    expect(alignedScalarOnly.slots).toHaveLength(20)
+    expect(alignedScalarOnly.slots.slice(0, 19).every((v) => v === undefined)).toBe(true)
+    expect(alignedScalarOnly.slots[19]).toBe(45)
 
     const enabledWindowNode = serverToNode({
       ...baseServer,
@@ -442,5 +450,11 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     })
     expect(afterSecWs.ping).toHaveLength(4)
     expect(afterSecWs.ping?.[3].ts).toBe(t3Sec * 1000)
+
+    const linesWithLiveSeries = buildNodeProbeLines(serverToNode(afterSecWs), '')
+    const alignedLiveBlocks = alignProbeLineForBlocks(linesWithLiveSeries[0], Math.floor(t3Sec))
+    expect(alignedLiveBlocks.slots).toHaveLength(20)
+    expect(alignedLiveBlocks.slots.slice(0, 16).every((v) => v === undefined)).toBe(true)
+    expect(alignedLiveBlocks.slots.slice(16)).toEqual([45, 42, 49, 51])
   })
 })
