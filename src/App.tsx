@@ -757,14 +757,12 @@ export default function App() {
               Powered by CF Server Monitor
             </a>
             <span className="mx-1.5 opacity-50">·</span>
-            主题移植自{" "}
-            <a className="hover:text-foreground" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>
-            <span className="mx-1.5 opacity-50">·</span>
-            锦鲤来自{" "}
-            <a className="hover:text-foreground" href="https://github.com/stqfdyr/ascii-pond" target="_blank" rel="noreferrer">ascii-pond</a>
-            <span className="mx-1.5 opacity-50">·</span>
-            幽灵来自{" "}
-            <a className="hover:text-foreground" href="https://github.com/Ethan2258/ascii-ghost" target="_blank" rel="noreferrer">ascii-ghost</a>
+            <a className="hover:text-foreground" href="https://github.com/Sa3ura/cfsm-theme-glyphscape" target="_blank" rel="noreferrer">cfsm-theme-glyphscape</a>
+            {" "}
+            <span className="opacity-75">
+              (基于{" "}
+              <a className="hover:text-foreground" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>)
+            </span>
           </p>
         </footer>
       </div>
