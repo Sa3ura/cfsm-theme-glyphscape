@@ -11,6 +11,7 @@ import type { Node } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import type { Rates } from "@/lib/cost"
 import { NO_FILTERS, STATUSES, type Filters, type Status } from "@/lib/filter"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const WIDE = matchMedia("(min-width: 1280px)")
@@ -48,9 +49,9 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   const narrowed = (showGroups && filters.group !== null) || filters.region !== null || filters.query.trim() !== "" || filters.status !== null
   const states = STATUSES.filter(([key]) => counts[key] > 0 || filters.status === key)
   const tabs = [
-    [null, "全部", nodes.length] as const,
+    [null, t("全部"), nodes.length] as const,
     ...groups.map((g) => [g, g, nodes.filter((n) => n.group === g).length] as const),
-    ...(ungrouped && groups.length ? [["", "未分组", ungrouped] as const] : []),
+    ...(ungrouped && groups.length ? [["", t("未分组"), ungrouped] as const] : []),
   ]
   const priced = price && nodes.some((n) => n.price > 0)
   const remarks = shown.some((n) => n.public_remark)
@@ -64,13 +65,13 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <h2 className="flex items-baseline gap-2 text-base font-medium">
-          节点
+          {t("节点")}
           <span className="tnum text-sm font-normal text-muted-foreground">
             {shown.length === nodes.length ? nodes.length : `${shown.length} / ${nodes.length}`}
           </span>
         </h2>
         {showGroups && groups.length > 0 && (
-          <div role="group" aria-label="分组" className="flex max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-secondary/70 p-0.5">
+          <div role="group" aria-label={t("分组")} className="flex max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-secondary/70 p-0.5">
             {tabs.map(([value, label, count]) => (
               <button
                 key={value === null ? "*" : `=${value}`}
@@ -91,7 +92,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
           <button
             type="button"
             onClick={() => onFilters({ ...filters, region: null })}
-            data-tip="清除地区筛选"
+            data-tip={t("清除地区筛选")}
             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-foreground/50 bg-secondary px-2.5 text-xs text-foreground transition-colors hover:border-foreground/70 max-sm:h-9 max-sm:px-3"
           >
             <Flag code={filters.region} apiBase={regionNodeBase} className="h-2.5 w-3.5 rounded-[2px]" />
@@ -100,7 +101,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
           </button>
         )}
         {states.length > 0 && (
-          <div role="group" aria-label="状态" className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label={t("状态")} className="flex flex-wrap items-center gap-1.5">
             {states.map(([key, label]) => {
               const on = filters.status === key
               return (
@@ -116,7 +117,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
                   )}
                 >
                   <span className={cn("size-1.5 rounded-full", key === "offline" || key === "traffic" ? "bg-hot" : key === "expiring" ? "bg-warn" : "bg-muted-foreground")} />
-                  {label}
+                  {t(label)}
                   <span className="tnum">{counts[key]}</span>
                 </button>
               )
@@ -138,16 +139,16 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
 
       {nodes.length === 0 ? (
         <div className="py-10">
-          <EmptyState icon={ServerIcon} title="还没有节点">在管理后台添加服务器并安装探针后，节点上报数据将出现在这里。</EmptyState>
+          <EmptyState icon={ServerIcon} title={t("还没有节点")}>{t("在管理后台添加服务器并安装探针后，节点上报数据将出现在这里。")}</EmptyState>
         </div>
       ) : shown.length === 0 ? (
         <div className="py-10">
           <EmptyState
             icon={SearchIcon}
-            title={filters.query.trim() ? `没有名称或标签含「${filters.query.trim()}」的节点` : "没有符合条件的节点"}
-            action={narrowed ? { label: "清除筛选", onClick: () => onFilters({ ...NO_FILTERS, sort: filters.sort }) } : undefined}
+            title={filters.query.trim() ? t("没有名称或标签含「{q}」的节点", { q: filters.query.trim() }) : t("没有符合条件的节点")}
+            action={narrowed ? { label: t("清除筛选"), onClick: () => onFilters({ ...NO_FILTERS, sort: filters.sort }) } : undefined}
           >
-            {narrowed ? `换个关键词或筛选条件，或清除筛选看全部 ${nodes.length} 台。` : undefined}
+            {narrowed ? t("换个关键词或筛选条件，或清除筛选看全部 {n} 台。", { n: nodes.length }) : undefined}
           </EmptyState>
         </div>
       ) : view === "table" && wide ? (

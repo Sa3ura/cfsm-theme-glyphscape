@@ -6,6 +6,7 @@ import { Regions } from "@/components/Regions"
 import { evenGrain, SPEED_WINDOW, throughput, type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
 import { bytes, money, pair, pct, percent, rate } from "@/lib/format"
+import { t, tk } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const STILL = matchMedia("(prefers-reduced-motion: reduce)")
@@ -61,7 +62,7 @@ function Wake({ ids }: { ids: string[] }) {
         <div className="flex h-10 items-end sm:h-14">
           <div className="w-full border-t border-dashed border-muted-foreground/40" />
         </div>
-        <div className="mt-1 text-[11px] text-muted-foreground">正在记录实时网速曲线…</div>
+        <div className="mt-1 text-[11px] text-muted-foreground">{t("正在记录实时网速曲线…")}</div>
       </div>
     )
   }
@@ -102,11 +103,11 @@ function Wake({ ids }: { ids: string[] }) {
         <path d={curve(tx)} fill="none" stroke="var(--tx)" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
       </svg>
       <div className="mt-1 flex justify-between text-[11px] text-muted-foreground">
-        <span>十分钟窗口</span>
+        <span>{t("十分钟窗口")}</span>
         <span className="inline-flex items-center gap-3">
-          <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 rounded-full bg-rx" />下行</span>
-          <span className="inline-flex items-center gap-1"><span className="h-0 w-3 border-t-[1.5px] border-dashed border-tx" />上行</span>
-          <span>现在</span>
+          <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 rounded-full bg-rx" />{t("下行")}</span>
+          <span className="inline-flex items-center gap-1"><span className="h-0 w-3 border-t-[1.5px] border-dashed border-tx" />{t("上行")}</span>
+          <span>{t("现在")}</span>
         </span>
       </div>
     </div>
@@ -153,10 +154,10 @@ function pickHeroPeak(online: Node[], metric: HeroPeak): HeroPeakInfo | null {
         best = {
           node: n,
           value: memPct,
-          label: "内存最高",
+          label: t("内存最高"),
           text: pct(memPct.toFixed(1)),
           hot: memPct >= 90,
-          tip: `内存 ${pair(m.mem_used, m.mem_total)}`,
+          tip: `${t("内存")} ${pair(m.mem_used, m.mem_total)}`,
         }
       }
     } else if (metric === "net") {
@@ -165,10 +166,10 @@ function pickHeroPeak(online: Node[], metric: HeroPeak): HeroPeakInfo | null {
         best = {
           node: n,
           value: bw,
-          label: "带宽最高",
+          label: t("带宽最高"),
           text: rate(bw),
           hot: false,
-          tip: `总带宽 ${rate(bw)}`,
+          tip: t("总带宽 {v}", { v: rate(bw) }),
           rx: m.net_rx,
           tx: m.net_tx,
         }
@@ -177,10 +178,10 @@ function pickHeroPeak(online: Node[], metric: HeroPeak): HeroPeakInfo | null {
       best = {
         node: n,
         value: m.cpu,
-        label: "CPU 最高",
+        label: t("CPU 最高"),
         text: pct(m.cpu.toFixed(1)),
         hot: m.cpu >= 90,
-        tip: `负载 ${m.load.map((v) => v.toFixed(2)).join(" ")}`,
+        tip: t("负载 {v}", { v: m.load.map((v) => v.toFixed(2)).join(" ") }),
       }
     }
   }
@@ -228,8 +229,8 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
           <span className={cn("size-2 rounded-full", offline.length ? "bg-hot" : "bg-online")} />
           <span>
             <span className="tnum text-foreground">{online.length}</span>
-            <span className="tnum"> / {nodes.length}</span> 台在线
-            {offline.length > 0 && <span className="text-hot"> · {offline.length} 台离线</span>}
+            <span className="tnum"> / {nodes.length}</span> {t("台在线")}
+            {offline.length > 0 && <span className="text-hot"> · {t("{n} 台离线", { n: offline.length })}</span>}
           </span>
         </span>
         {busiest && (
@@ -240,7 +241,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
                 type="button"
                 onClick={() => onOpen(busiest.node.id)}
                 className="min-w-0 max-w-[16rem] cursor-pointer truncate text-foreground underline-offset-4 hover:underline"
-                data-tip={`查看 ${busiest.node.name} 详情`}
+                data-tip={t("查看 {name} 详情", { name: busiest.node.name })}
               >
                 {busiest.node.name}
               </button>
@@ -272,13 +273,13 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
 
       <div className="mt-5 flex flex-wrap gap-x-12 gap-y-4 sm:mt-7">
         {[
-          { label: "下行", value: now.rx, Icon: InIcon, tone: "text-rx" },
-          { label: "上行", value: now.tx, Icon: OutIcon, tone: "text-tx" },
+          { label: tk("实时下行"), value: now.rx, Icon: InIcon, tone: "text-rx" },
+          { label: tk("实时上行"), value: now.tx, Icon: OutIcon, tone: "text-tx" },
         ].map(({ label, value, Icon, tone }) => (
           <div key={label}>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Icon className={cn("size-3.5", tone)} />
-              实时{label}
+              {t(label)}
             </div>
             <RollingFigure value={value} format={rate} className="mt-1.5 block text-3xl/none font-medium tracking-tight sm:text-5xl/none" />
           </div>
@@ -287,29 +288,29 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
       <Wake ids={nodes.map((n) => n.id)} />
 
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-5 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
-        <Stat wide label="本月流量" foot={`累计 ↓${bytes(add((n) => n.total_rx))} ↑${bytes(add((n) => n.total_tx))}`}>
+        <Stat wide label={t("本月流量")} foot={`${t("累计")} ↓${bytes(add((n) => n.total_rx))} ↑${bytes(add((n) => n.total_tx))}`}>
           <span className="tnum whitespace-nowrap">↓ {bytes(add((n) => n.month_rx))}</span>
           <span className="tnum ml-3 whitespace-nowrap text-muted-foreground">↑ {bytes(add((n) => n.month_tx))}</span>
         </Stat>
         {cost && (
-          <Stat label="月均支出" foot={spend.count ? spent.second : "还没有填写价格"}>
+          <Stat label={t("月均支出")} foot={spend.count ? spent.second : t("还没有填写价格")}>
             <span className="tnum">{spend.count ? spent.first : "—"}</span>
           </Stat>
         )}
         {cost && (
-          <Stat label="剩余价值" foot={left.count ? kept.second : "没有可折算的"}>
+          <Stat label={t("剩余价值")} foot={left.count ? kept.second : t("没有可折算的")}>
             <span className="tnum">{left.count ? kept.first : "—"}</span>
           </Stat>
         )}
         <Stat
           row
-          label="最近到期"
+          label={t("最近到期")}
           foot={
             next ? (
               <span className={next.days < 0 ? "text-hot" : next.days <= 7 ? "text-warn" : undefined}>
-                {next.days < 0 ? `已过期 ${-next.days} 天` : next.days === 0 ? "今天到期" : `${next.days} 天后`}
+                {next.days < 0 ? t("已过期 {n} 天", { n: -next.days }) : next.days === 0 ? t("今天到期") : t("{n} 天后", { n: next.days })}
               </span>
-            ) : "都没有到期日"
+            ) : t("都没有到期日")
           }
         >
           {next && onOpen ? (
@@ -317,7 +318,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
               type="button"
               onClick={() => onOpen(next.node.id)}
               className="block max-w-full cursor-pointer truncate text-left underline-offset-4 hover:underline"
-              data-tip={`查看 ${next.node.name} 详情`}
+              data-tip={t("查看 {name} 详情", { name: next.node.name })}
             >
               {next.node.name}
             </button>
@@ -329,9 +330,9 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
 
       {cost && (spend.count > 0 || left.count > 0) && (
         <p className="tnum mt-5 text-[11px] text-muted-foreground">
-          汇率 1 USD = ¥{(usd ?? 0).toFixed(4)} · {rates.live ? `${rates.date.slice(5)} 更新` : "参考值，未取到当日汇率"}
+          {t("汇率")} 1 USD = ¥{(usd ?? 0).toFixed(4)} · {rates.live ? t("{date} 更新", { date: rates.date.slice(5) }) : t("参考值，未取到当日汇率")}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&
-            ` · ${[...new Set([...spend.missing, ...left.missing])].join("、")} 无汇率，未计入`}
+            ` · ${t("{list} 无汇率，未计入", { list: [...new Set([...spend.missing, ...left.missing])].join(t("、")) })}`}
         </p>
       )}
     </div>

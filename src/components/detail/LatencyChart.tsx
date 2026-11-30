@@ -2,6 +2,7 @@ import { memo, startTransition, useCallback, useEffect, useMemo, useState } from
 import { createPortal } from "react-dom"
 
 import { clockFor } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { axisWidth, CHART_MARGIN, isDense, niceAxis, PALETTE, pct, RING, timeAxis } from "./chart"
 import { Plot, type Row, type Series, type ValueAxis } from "./Plot"
 import { RangeControl, type Range } from "./RangeControl"
@@ -24,9 +25,9 @@ export type PingRow = { ts: number } & Record<string, number | [number, number] 
 function figure(row: Row, key: string): string {
   const id = key.slice(1)
   const v = row[key]
-  if (typeof v !== "number") return row[`t${id}`] === null ? "超时" : "—"
+  if (typeof v !== "number") return row[`t${id}`] === null ? t("超时") : "—"
   const loss = Number(row[`l${id}`] ?? 0)
-  return `${v < 1 ? "<1" : Math.round(v)} ms${loss > 0 ? ` · 丢 ${pct(loss)}` : ""}`
+  return `${v < 1 ? "<1" : Math.round(v)} ms${loss > 0 ? ` · ${t("丢")} ${pct(loss)}` : ""}`
 }
 
 // With a space, as every other figure on the page prints its unit.
@@ -229,16 +230,16 @@ export const LatencyChart = memo(function LatencyChart({
             <button
               type="button"
               onClick={reset}
-              data-tip="重置缩放 (Esc)"
+              data-tip={`${t("重置缩放")} (Esc)`}
               className={`inline-flex min-h-6 items-center rounded-md border px-2 text-xs text-foreground hover:bg-muted ${RING}`}
             >
-              重置缩放
+              {t("重置缩放")}
             </button>
           </span>,
           controls,
         )}
       <div className="min-h-0 flex-1 text-muted-foreground">
-        <Plot rows={drawn} time={time} value={yAxis} series={series} tip={tip} label="网络延迟" />
+        <Plot rows={drawn} time={time} value={yAxis} series={series} tip={tip} label={t("网络延迟")} />
       </div>
       {/* Drag either handle, or the window between them, to zoom into a
           stretch of the trend. Left off a phone, where a handle small enough

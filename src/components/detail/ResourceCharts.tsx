@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState, type PointerEvent } from "react"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { axisBytes, bytes, clockFor, rate } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { axisWidth, CHART_MARGIN, decimalAxis, isDense, keepTogether, Panel, pct, ReadoutLine, timeAxis, unitTick } from "./chart"
 import { Plot, type Row, type Series, type TimeAxis, type ValueAxis } from "./Plot"
 
@@ -13,7 +14,7 @@ import { Plot, type Row, type Series, type TimeAxis, type ValueAxis } from "./Pl
 // readout to say what it was.
 const band = (key: string, color: string): Series => ({ kind: "band", key, fill: color, fillOpacity: 0.12, stroke: color, strokeOpacity: 0.3 })
 
-const NET_KEYS = [{ label: "下行", color: "var(--color-rx)" }, { label: "上行", color: "var(--color-tx)" }]
+const netKeys = () => [{ label: t("下行"), color: "var(--color-rx)" }, { label: t("上行"), color: "var(--color-tx)" }]
 
 // The panels share one cursor: their widths are unified so that a CPU spike
 // and the network burst behind it sit at the same x, and the cursor in each
@@ -28,33 +29,33 @@ const syncOf = (narrow: boolean) => (narrow ? undefined : SYNC)
 const num = (v: unknown) => (typeof v === "number" ? v : undefined)
 const cpuText = (r: Row) => {
   const cpu = num(r.cpu)
-  if (cpu === undefined) return "无数据"
+  if (cpu === undefined) return t("无数据")
   const top = num(r.cpu_max)
-  return `CPU ${pct(cpu.toFixed(1))}${top === undefined ? "" : ` · 峰值 ${pct(top.toFixed(1))}`}`
+  return `CPU ${pct(cpu.toFixed(1))}${top === undefined ? "" : ` · ${t("峰值")} ${pct(top.toFixed(1))}`}`
 }
 const memText = (r: Row) => {
   const used = num(r.mem_used)
-  if (used === undefined) return "无数据"
+  if (used === undefined) return t("无数据")
   const swap = num(r.swap_used)
-  return `内存 ${bytes(used)}${swap === undefined ? "" : ` · Swap ${bytes(swap)}`}`
+  return `${t("内存")} ${bytes(used)}${swap === undefined ? "" : ` · Swap ${bytes(swap)}`}`
 }
 const memTextNoSwap = (r: Row) => {
   const used = num(r.mem_used)
-  return used === undefined ? "无数据" : `内存 ${bytes(used)}`
+  return used === undefined ? t("无数据") : `${t("内存")} ${bytes(used)}`
 }
 // The hub's figures rather than the drawn ones, which are lifted to the axis floor.
 const netText = (r: Row) => {
   const rx = num(r.net_rx)
   const tx = num(r.net_tx)
-  return rx === undefined || tx === undefined ? "无数据" : `网络 ↓ ${rate(rx)} ↑ ${rate(tx)}`
+  return rx === undefined || tx === undefined ? t("无数据") : `${t("网络")} ↓ ${rate(rx)} ↑ ${rate(tx)}`
 }
 const diskText = (r: Row) => {
   const used = num(r.disk_used)
-  return used === undefined ? "无数据" : `硬盘 ${bytes(used)}`
+  return used === undefined ? t("无数据") : `${t("硬盘")} ${bytes(used)}`
 }
 const countText = (r: Row) => {
   const [tcp, udp, procs] = [num(r.tcp), num(r.udp), num(r.procs)]
-  return tcp === undefined && procs === undefined ? "无数据" : `TCP ${tcp ?? "—"} · UDP ${udp ?? "—"} · 进程 ${procs ?? "—"}`
+  return tcp === undefined && procs === undefined ? t("无数据") : `TCP ${tcp ?? "—"} · UDP ${udp ?? "—"} · ${t("进程")} ${procs ?? "—"}`
 }
 
 const countTick = (v: number) => (v % 1 ? v.toFixed(1) : String(v))
@@ -219,10 +220,10 @@ const UptimeStrip = memo(function UptimeStrip({ availability, hours, narrow }: {
   return (
     <div className="lg:col-span-2">
       <h4 className="mb-2 flex h-5 items-center justify-between gap-3 text-xs leading-4 font-medium text-muted-foreground">
-        <span className="shrink-0">在线率</span>
+        <span className="shrink-0">{t("在线率")}</span>
         {shown ? (
           <span className="tnum truncate text-foreground">
-            {clock(shown.from)} – {clock(shown.to)} · {shown.up === null ? "无记录" : share(shown.up)}
+            {clock(shown.from)} – {clock(shown.to)} · {shown.up === null ? t("无记录") : share(shown.up)}
           </span>
         ) : (
           <span className={`tnum ${availability.up < 0.99 ? "text-warn" : ""}`}>
@@ -279,8 +280,8 @@ const CpuPanel = memo(function CpuPanel({ d }: { d: Draw }) {
     { kind: "line", key: "cpu", stroke: "var(--color-ink)", solo: d.solo.has("cpu") },
   ], [d.solo])
   return (
-    <Panel title={d.peak.cpu === null ? "CPU" : `CPU · 峰值 ${pct(d.peak.cpu.toFixed(1))}`} readout={readout}>
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} focusable onActive={onActive} label="CPU 使用率，左右方向键查看各时段" />
+    <Panel title={d.peak.cpu === null ? "CPU" : `CPU · ${t("峰值")} ${pct(d.peak.cpu.toFixed(1))}`} readout={readout}>
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} focusable onActive={onActive} label={t("CPU 使用率，左右方向键查看各时段")} />
     </Panel>
   )
 })
@@ -303,14 +304,14 @@ const MemoryPanel = memo(function MemoryPanel({ d }: { d: Draw }) {
   ], [d.solo, d.has.swap, dash])
   return (
     <Panel
-      title={`内存 · ${bytes(d.memTotal)}${d.has.swap ? ` · Swap ${bytes(d.swapTotal)}` : ""}`}
+      title={`${t("内存")} · ${bytes(d.memTotal)}${d.has.swap ? ` · Swap ${bytes(d.swapTotal)}` : ""}`}
       keys={d.has.swap ? [
-        { label: "内存", color: "var(--color-chart-1)" },
+        { label: t("内存"), color: "var(--color-chart-1)" },
         { label: "Swap", color: "var(--color-chart-3)", dash },
       ] : undefined}
       readout={readout}
     >
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="内存用量" />
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t("内存用量")} />
     </Panel>
   )
 })
@@ -340,8 +341,8 @@ const NetworkPanel = memo(function NetworkPanel({ d }: { d: Draw }) {
     { kind: "line", key: "tx", stroke: "var(--color-tx)", solo: d.solo.has("tx") },
   ], [d.solo])
   return (
-    <Panel title={d.peak.net ? `网络 · 峰值 ↓ ${rate(d.peak.net.rx)} ↑ ${rate(d.peak.net.tx)}` : "网络"} keys={NET_KEYS} readout={readout}>
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="网络速率" />
+    <Panel title={d.peak.net ? `${t("网络")} · ${t("峰值")} ↓ ${rate(d.peak.net.rx)} ↑ ${rate(d.peak.net.tx)}` : t("网络")} keys={netKeys()} readout={readout}>
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t("网络速率")} />
     </Panel>
   )
 })
@@ -362,8 +363,8 @@ const DiskPanel = memo(function DiskPanel({ d }: { d: Draw }) {
     { kind: "area", key: "disk_used", stroke: "var(--color-chart-4)", fillOpacity: 0.15, solo: d.solo.has("disk_used") },
   ], [d.solo])
   return (
-    <Panel title={`硬盘 · ${bytes(d.diskTotal)}`} readout={readout}>
-      <Plot rows={d.rows} time={time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="硬盘用量" />
+    <Panel title={`${t("硬盘")} · ${bytes(d.diskTotal)}`} readout={readout}>
+      <Plot rows={d.rows} time={time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t("硬盘用量")} />
     </Panel>
   )
 })
@@ -384,15 +385,15 @@ const CountsPanel = memo(function CountsPanel({ d }: { d: Draw }) {
   ], [d.solo, udp, procs])
   return (
     <Panel
-      title="连接与进程"
+      title={t("连接与进程")}
       keys={[
         { label: "TCP", color: "var(--color-chart-1)" },
         { label: "UDP", color: "var(--color-chart-3)", dash: udp },
-        { label: "进程", color: "var(--color-ink)", dash: procs },
+        { label: t("进程"), color: "var(--color-ink)", dash: procs },
       ]}
       readout={readout}
     >
-      <Plot rows={d.rows} time={time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="连接数与进程数" />
+      <Plot rows={d.rows} time={time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t("连接数与进程数")} />
     </Panel>
   )
 })

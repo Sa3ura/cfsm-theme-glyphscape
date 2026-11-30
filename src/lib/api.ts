@@ -12,6 +12,7 @@ import type { SiteConfigEntry } from './cfsmApi'
 import { fetchAllServers, fetchServerDetail } from './cfsmApi'
 import { CfsmWsManager, mergeServerMetrics, preserveLiveLatencyWindow } from './cfsmWs'
 import { serverToNode } from './cfsmAdapter'
+import { t } from './i18n'
 import type { RouteEntry } from './routeType'
 
 export type Metrics = {
@@ -255,7 +256,7 @@ export function useCfsmNodes({
     const firstErr = perBase.find((r) => !r.data && r.error)
     if (servers.length === 0 && firstErr) {
       if (firstErr.status !== 401 && firstErr.status !== 403) {
-        setError(firstErr.corsError ? '跨域请求被拒绝，请在 Worker 配置 CORS_ALLOWED_ORIGINS' : firstErr.error || '加载节点列表失败')
+        setError(firstErr.corsError ? t('跨域请求被拒绝，请在 Worker 配置 CORS_ALLOWED_ORIGINS') : firstErr.error || t('加载节点列表失败'))
       }
       return null
     }

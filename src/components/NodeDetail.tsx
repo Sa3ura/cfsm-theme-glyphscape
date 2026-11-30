@@ -9,6 +9,7 @@ import {
 } from "@/components/detail/chart"
 import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
+import { getLang, t, tk } from "@/lib/i18n"
 import { mapHistoryToGlyphscape, type MappedHistory } from "@/lib/cfsmAdapter"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
@@ -19,8 +20,8 @@ import {
 } from "@/lib/format"
 
 const TABS = [
-  { key: "resources", label: "资源" },
-  { key: "latency", label: "网络延迟" },
+  { key: "resources", label: tk("资源") },
+  { key: "latency", label: tk("网络延迟") },
 ] as const
 type TabKey = (typeof TABS)[number]["key"]
 
@@ -174,14 +175,14 @@ export function NodeDetail({
       .then((res) => {
         if (!active) return
         if (res.error || !Array.isArray(res.data)) {
-          settle(EMPTY, res.error || "无法读取历史数据")
+          settle(EMPTY, res.error || t("无法读取历史数据"))
           return
         }
         settle(mapHistoryToGlyphscape(res.data, node, node.siteConfig))
       })
       .catch((e: Error) => {
         if (!active) return
-        settle(EMPTY, e.message || "网络异常")
+        settle(EMPTY, e.message || t("网络异常"))
       })
 
     return () => {
@@ -260,7 +261,7 @@ export function NodeDetail({
         .map((id) => {
           const points = (data?.ping ?? []).filter((p) => p.task_id === id)
           const loss = data?.loss?.[id] ?? 0
-          return { id, name: data?.probes?.[id] ?? `探测 ${id}`, points, loss }
+          return { id, name: data?.probes?.[id] ?? t("探测 {n}", { n: id }), points, loss }
         })
         .filter((s) => s.points.length > 0),
     [data],
@@ -424,41 +425,42 @@ export function NodeDetail({
   }, [setTab])
   const pingNow = pingLines.length ? <PingSummaryLines lines={pingLines} onClick={openLatencyTab} /> : null
   const expired = days !== null && days < 0
-  const renewal: { text: string; tone?: string }[] = [
+  // `aside` marks the bracketed conversion, which follows the price without a separator.
+  const renewal: { text: string; tone?: string; aside?: boolean }[] = [
     ...(showPrice
       ? node.price > 0
         ? [
             { text: `${money(node.price, node.currency)} / ${cycle(node.billing_cycle)}` },
-            ...(billedIn === "CNY" || billedIn === "USD" ? [] : [{ text: `（≈ ${both(node.price)}）` }]),
+            ...(billedIn === "CNY" || billedIn === "USD" ? [] : [{ text: t("（≈ {v}）", { v: both(node.price) }), aside: true }]),
           ]
-        : [{ text: "免费" }]
+        : [{ text: t("免费") }]
       : []),
     ...(showExpire
       ? [!node.expires_at
-          ? { text: "长期" }
+          ? { text: t("长期") }
           : expired
-            ? { text: `${node.expires_at} 已过期 ${-days} 天`, tone: "text-warn" }
-            : { text: `${node.expires_at} 到期` }]
+            ? { text: `${node.expires_at} ${t("已过期 {n} 天", { n: -days })}`, tone: "text-warn" }
+            : { text: t("{date} 到期", { date: node.expires_at }) }]
       : []),
   ]
 
   return (
     <div className="space-y-4">
       <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
-        <Facts title="机器">
-          <Fact label="系统" value={parts(osName(node.os), node.kernel)} />
+        <Facts title={t("机器")}>
+          <Fact label={t("系统")} value={parts(osName(node.os), node.kernel)} />
           <Fact
             label="CPU"
-            value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : `${node.cpu_cores} 核`}
+            value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : t("{n} 核", { n: node.cpu_cores })}
           />
-          <Fact label="内存 / 硬盘" value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
+          <Fact label={t("内存 / 硬盘")} value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
           <Fact
-            label="架构"
-            value={parts(node.arch, node.virt !== "none" ? node.virt : "", m ? `${m.procs} 进程` : "")}
+            label={t("架构")}
+            value={parts(node.arch, node.virt !== "none" ? node.virt : "", m ? t("{n} 进程", { n: m.procs }) : "")}
           />
-          <Fact label="负载" value={m ? m.load.map((n) => n.toFixed(2)).join(" · ") : null} />
+          <Fact label={t("负载")} value={m ? m.load.map((n) => n.toFixed(2)).join(" · ") : null} />
           <Fact
-            label="Swap / 连接"
+            label={t("Swap / 连接")}
             value={
               m
                 ? parts(node.swap_total > 0 ? pair(m.swap_used, node.swap_total) : "", `TCP ${m.tcp}`, `UDP ${m.udp}`)
@@ -467,8 +469,8 @@ export function NodeDetail({
           />
           {node.diskIo && (
             <Fact
-              label="磁盘 I/O"
-              value={`读 ${bytes(node.diskIo.read_bps, 1)}/s · 写 ${bytes(node.diskIo.write_bps, 1)}/s · Util ${pct(node.diskIo.util.toFixed(1))}`}
+              label={t("磁盘 I/O")}
+              value={`${t("读")} ${bytes(node.diskIo.read_bps, 1)}/s · ${t("写")} ${bytes(node.diskIo.write_bps, 1)}/s · Util ${pct(node.diskIo.util.toFixed(1))}`}
             />
           )}
           {node.gpuItems.length > 0 && (
@@ -478,47 +480,47 @@ export function NodeDetail({
             />
           )}
           <Fact
-            label="网络可达"
-            value={parts(node.ipv4Ok ? "IPv4 可达" : null, node.ipv6Ok ? "IPv6 可达" : null)}
+            label={t("网络可达")}
+            value={parts(node.ipv4Ok ? t("IPv4 可达") : null, node.ipv6Ok ? t("IPv6 可达") : null)}
           />
           <Fact
-            label="三网线路"
+            label={t("三网线路")}
             value={node.routes.length > 0 ? <RouteStrip routes={node.routes} className="justify-end" /> : null}
           />
         </Facts>
         <div className="min-w-0 space-y-6">
-          <Facts title="流量">
+          <Facts title={t("流量")}>
             {showTf && (
               <Fact
-                label="本期流量"
+                label={t("本期流量")}
                 value={[
                   node.traffic_limit > 0 ? pair(used, node.traffic_limit) : `${bytes(used)} · ${FOREVER}`,
-                  node.traffic_limit > 0 ? (TRAFFIC_MODES[node.traffic_mode] ?? "") : "",
+                  node.traffic_limit > 0 ? t(TRAFFIC_MODES[node.traffic_mode] ?? "") : "",
                 ].filter(Boolean).join(" · ")}
               />
             )}
-            <Fact label="实时速率" value={m ? `↓ ${bytes(m.net_rx, 1)}/s · ↑ ${bytes(m.net_tx, 1)}/s` : null} />
-            <Fact label="累计流量" value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />
-            <Fact label="延迟" value={pingNow} />
+            <Fact label={t("实时速率")} value={m ? `↓ ${bytes(m.net_rx, 1)}/s · ↑ ${bytes(m.net_tx, 1)}/s` : null} />
+            <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />
+            <Fact label={t("延迟")} value={pingNow} />
           </Facts>
           {(showPrice || showExpire) && (
-            <Facts title={showPrice ? "费用" : "到期"}>
+            <Facts title={showPrice ? t("费用") : t("到期")}>
               <Fact
-                label={showPrice ? "续费" : "到期"}
+                label={showPrice ? t("续费") : t("到期")}
                 value={renewal.map((part, i) => (
                   <span key={i}>
-                    {i > 0 && (part.text.startsWith("（") ? "" : renewal[i - 1].text.endsWith("）") ? "· " : " · ")}
+                    {i > 0 && (part.aside ? (getLang() === "zh" || getLang() === "zh-TW" ? "" : " ") : renewal[i - 1].aside ? (getLang() === "en" ? " · " : "· ") : " · ")}
                     <span className={`whitespace-nowrap ${part.tone ?? ""}`}>{part.text}</span>
                   </span>
                 ))}
               />
               <Fact
-                label="剩余价值"
+                label={t("剩余价值")}
                 value={
                   worth !== null ? (
-                    `${both(worth)} · 剩 ${days} 天`
+                    `${both(worth)} · ${t("剩 {n} 天", { n: days })}`
                   ) : showPrice && days !== null && days <= 0 && node.price > 0 ? (
-                    <span className="text-warn">{days === 0 ? "今天到期" : `已过期 ${-days} 天`}</span>
+                    <span className="text-warn">{days === 0 ? t("今天到期") : t("已过期 {n} 天", { n: -days })}</span>
                   ) : null
                 }
               />
@@ -530,10 +532,10 @@ export function NodeDetail({
       <div ref={area} id="node-charts" className="space-y-3 scroll-mt-4 border-t pt-3">
         <div
           role="tablist"
-          aria-label="图表"
+          aria-label={t("图表")}
           className="flex gap-5 border-b"
           onKeyDown={(e) => {
-            const at = TABS.findIndex((t) => t.key === tab)
+            const at = TABS.findIndex((x) => x.key === tab)
             const to =
               e.key === "ArrowRight" ? (at + 1) % TABS.length
               : e.key === "ArrowLeft" ? (at + TABS.length - 1) % TABS.length
@@ -546,29 +548,29 @@ export function NodeDetail({
             document.getElementById(`node-tab-${TABS[to].key}`)?.focus({ preventScroll: true })
           }}
         >
-          {TABS.map((t) => (
+          {TABS.map((x) => (
             <button
-              key={t.key}
-              id={`node-tab-${t.key}`}
+              key={x.key}
+              id={`node-tab-${x.key}`}
               type="button"
               role="tab"
-              aria-selected={tab === t.key}
+              aria-selected={tab === x.key}
               aria-controls="node-tabpanel"
-              tabIndex={tab === t.key ? 0 : -1}
-              onClick={() => setTab(t.key)}
+              tabIndex={tab === x.key ? 0 : -1}
+              onClick={() => setTab(x.key)}
               className={`-mb-px inline-flex min-h-9 items-center border-b-2 px-0.5 text-sm transition-colors sm:min-h-8 ${RING} ${
-                tab === t.key
+                tab === x.key
                   ? "border-foreground font-medium text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              {t.label}
+              {t(x.label)}
             </button>
           ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div role="group" aria-label="时间范围" className="flex flex-wrap gap-1">
+          <div role="group" aria-label={t("时间范围")} className="flex flex-wrap gap-1">
             {ranges.map((r) => (
               <button
                 key={r.hours}
@@ -591,7 +593,7 @@ export function NodeDetail({
               role="switch"
               aria-checked={smooth}
               onClick={() => setSmooth((s) => !s)}
-              data-tip="滤掉偶发的单点尖峰"
+              data-tip={t("滤掉偶发的单点尖峰")}
               className={`inline-flex min-h-8 items-center gap-2 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground sm:min-h-6 ${RING}`}
             >
               <span
@@ -604,7 +606,7 @@ export function NodeDetail({
                   }`}
                 />
               </span>
-              削峰
+              {t("削峰")}
             </button>
           )}
           {tab === "latency" && <span ref={setZoomSlot} className="contents" />}
@@ -632,23 +634,23 @@ export function NodeDetail({
             <div aria-busy={dim} className={`transition-opacity duration-300 ${dim ? "opacity-60" : ""}`}>
               {failed ? (
                 <Placeholder className={LATENCY_HEIGHT} tone="error">
-                  <span>读取历史数据失败：{failed}</span>
+                  <span>{t("读取历史数据失败：")}{failed}</span>
                   <button
                     type="button"
                     className={`rounded-md border px-2.5 py-1 text-xs text-foreground hover:bg-muted ${RING}`}
                     onClick={() => setAttempt((n) => n + 1)}
                   >
-                    重试
+                    {t("重试")}
                   </button>
                 </Placeholder>
               ) : tab === "latency" ? (
                 pingSeries.length === 0 ? (
-                  <Placeholder className={LATENCY_HEIGHT}>这段时间没有延迟数据</Placeholder>
+                  <Placeholder className={LATENCY_HEIGHT}>{t("这段时间没有延迟数据")}</Placeholder>
                 ) : (
                   <div className="space-y-3">
                     <div className={`w-full text-muted-foreground ${LATENCY_HEIGHT}`}>
                       {shownProbes.length === 0 ? (
-                        <Placeholder className="h-full">没有选中任何探测</Placeholder>
+                        <Placeholder className="h-full">{t("没有选中任何探测")}</Placeholder>
                       ) : (
                         <LatencyChart
                           key={`${node.id}:${shownHours}`}
@@ -691,7 +693,7 @@ export function NodeDetail({
                               {route && <RouteBadge route={route} compact />}
                               {s.loss > 0 && (
                                 <span className="tnum opacity-60">
-                                  丢 {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
+                                  {t("丢")} {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
                                 </span>
                               )}
                             </button>
@@ -702,7 +704,7 @@ export function NodeDetail({
                   </div>
                 )
               ) : data.metrics.length === 0 ? (
-                <Placeholder className={LATENCY_HEIGHT}>这段时间没有历史数据</Placeholder>
+                <Placeholder className={LATENCY_HEIGHT}>{t("这段时间没有历史数据")}</Placeholder>
               ) : (
                 <ResourceCharts
                   rows={chartRows}
@@ -731,4 +733,4 @@ export function NodeDetail({
   )
 }
 
-const TRAFFIC_MODES: Record<string, string> = { sum: "双向", up: "仅上行", down: "仅下行", max: "上下行取大" }
+const TRAFFIC_MODES: Record<string, string> = { sum: tk("双向"), up: tk("仅上行"), down: tk("仅下行"), max: tk("上下行取大") }

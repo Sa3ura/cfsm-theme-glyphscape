@@ -1,6 +1,7 @@
 import { memo } from "react"
 
-import type { RouteEntry, RouteTier } from "@/lib/routeType"
+import { t } from "@/lib/i18n"
+import { shortRouteLabel, type RouteEntry, type RouteTier } from "@/lib/routeType"
 import { cn } from "@/lib/utils"
 
 const TIER_STYLES: Record<RouteTier, string> = {
@@ -17,16 +18,19 @@ export const RouteBadge = memo(function RouteBadge({
   route,
   showCarrier = false,
   compact = false,
+  short = false,
   className,
 }: {
   route: RouteEntry
   showCarrier?: boolean
   compact?: boolean
+  /** Show `shortRouteLabel` (the tooltip keeps the full route). */
+  short?: boolean
   className?: string
 }) {
   return (
     <span
-      data-tip={`${route.label}线路 · ${route.value}`}
+      data-tip={`${t("{carrier}线路", { carrier: route.label })} · ${route.value}`}
       className={cn(
         "inline-flex min-w-0 max-w-full items-center gap-1 rounded-[4px] border font-normal leading-none whitespace-nowrap",
         compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]",
@@ -35,7 +39,7 @@ export const RouteBadge = memo(function RouteBadge({
       )}
     >
       {showCarrier && <span className="shrink-0 opacity-75">{route.label}</span>}
-      <span className="truncate font-medium">{route.value}</span>
+      <span className="truncate font-medium">{short ? shortRouteLabel(route.value) : route.value}</span>
     </span>
   )
 })

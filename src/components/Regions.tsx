@@ -5,6 +5,7 @@ import type { Marker } from "@/components/Globe"
 import type { Node } from "@/lib/api"
 import { countryName, placeOf } from "@/lib/countries"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 /**
  * The globe, and the land it draws, in a file of their own: 21 kB the first
@@ -89,7 +90,7 @@ export function Regions({ nodes, selected, onPick }: {
         // three or four wrapped rows pushing the first card further down.
         <div
           role="group"
-          aria-label="地区"
+          aria-label={t("地区")}
           className="flex max-w-[28.5rem] flex-wrap justify-center gap-1.5 md:max-lg:max-w-[34rem] max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:max-w-none max-sm:flex-nowrap max-sm:justify-start max-sm:overflow-x-auto max-sm:px-4 max-sm:py-0.5 max-sm:[scrollbar-width:none]"
         >
           {(phone ? regions : listed).map((r) => {
@@ -100,7 +101,7 @@ export function Regions({ nodes, selected, onPick }: {
               <button
                 key={r.code}
                 aria-pressed={on}
-                data-tip={`${name} · ${r.count} 台${r.online < r.count ? `，${r.online} 在线` : ""}`}
+                data-tip={`${name} · ${t("{n} 台", { n: r.count })}${r.online < r.count ? `${t("，")}${t("{n} 在线", { n: r.online })}` : ""}`}
                 onClick={() => onPick(on ? null : r.code)}
                 className={cn(chip, "shrink-0", on && "border-foreground/60 bg-secondary")}
               >
@@ -112,7 +113,7 @@ export function Regions({ nodes, selected, onPick }: {
           })}
           {!phone && regions.length > SHOWN + 1 && (
             <button onClick={() => setAll(!all)} className={cn(chip, "text-muted-foreground")}>
-              {all ? "收起" : `+${regions.length - listed.length}`}
+              {all ? t("收起") : `+${regions.length - listed.length}`}
             </button>
           )}
         </div>

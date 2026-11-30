@@ -1,5 +1,6 @@
 import { ChoiceMenu, type MenuIcon } from "@/components/ChoiceMenu"
 import { AutoIcon, GhostIcon, GhostOffIcon, KoiIcon, KoiOffIcon, MoonIcon, SunIcon } from "@/components/icons"
+import { t, tk } from "@/lib/i18n"
 import { preloadPond } from "@/lib/pond"
 import { preloadRealm } from "@/lib/realm"
 
@@ -7,15 +8,15 @@ export type ThemeChoice = "light" | "dark" | "auto"
 export type SceneChoice = "pond" | "wraith" | "off"
 
 const CHOICES = [
-  { value: "light", label: "浅色", Icon: SunIcon },
-  { value: "dark", label: "深色", Icon: MoonIcon },
-  { value: "auto", label: "跟随系统", Icon: AutoIcon },
+  { value: "light", label: tk("浅色"), Icon: SunIcon },
+  { value: "dark", label: tk("深色"), Icon: MoonIcon },
+  { value: "auto", label: tk("跟随系统"), Icon: AutoIcon },
 ] as const
 
 const SCENES = [
-  { value: "pond", label: "锦鲤", Icon: KoiIcon },
-  { value: "wraith", label: "幽灵", Icon: GhostIcon },
-  { value: "off", label: "收起", Icon: null },
+  { value: "pond", label: tk("锦鲤"), Icon: KoiIcon },
+  { value: "wraith", label: tk("幽灵"), Icon: GhostIcon },
+  { value: "off", label: tk("收起"), Icon: null },
 ] as const
 
 // A round icon button in the header, the menu's choice in force drawn on it.
@@ -30,8 +31,9 @@ const ICON_BUTTON =
  */
 export function ThemeMenu({ choice, onPick }: { choice: ThemeChoice; onPick: (choice: ThemeChoice, at: { x: number; y: number }) => void }) {
   const current = CHOICES.find((c) => c.value === choice)!
+  const items = CHOICES.map((c) => ({ ...c, label: t(c.label) }))
   return (
-    <ChoiceMenu label="配色" title={`配色：${current.label}`} value={choice} items={CHOICES} onPick={onPick} buttonClassName={ICON_BUTTON}>
+    <ChoiceMenu label={t("配色")} title={t("配色：{v}", { v: t(current.label) })} value={choice} items={items} onPick={onPick} buttonClassName={ICON_BUTTON}>
       <current.Icon className="size-[18px]" />
     </ChoiceMenu>
   )
@@ -45,11 +47,11 @@ export function SceneMenu({ choice, scene, onPick }: { choice: SceneChoice; scen
   const offIcon: MenuIcon = scene === "wraith" ? GhostOffIcon : KoiOffIcon
   const current = SCENES.find((c) => c.value === choice)!
   const CurrentIcon = current.Icon ?? offIcon
-  const items = SCENES.map((item) => ({ ...item, Icon: item.Icon ?? offIcon }))
+  const items = SCENES.map((item) => ({ ...item, label: t(item.label), Icon: item.Icon ?? offIcon }))
   return (
     <ChoiceMenu
-      label="场景"
-      title={`场景：${current.label}`}
+      label={t("场景")}
+      title={t("场景：{v}", { v: t(current.label) })}
       value={choice}
       items={items}
       onPick={(next) => onPick(next)}

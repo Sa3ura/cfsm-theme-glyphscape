@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Card } from "@/components/ui/card"
 import { DoorIcon, RippleIcon } from "@/components/icons"
 import { getAdminEntryUrl } from "@/lib/cfsmConfig"
+import { t } from "@/lib/i18n"
 
 declare global {
   interface Window {
@@ -56,7 +57,7 @@ export function TurnstileGate({
     let widgetId: string | undefined
     let active = true
     if (!siteKey) {
-      setErrorMsg("未配置 Turnstile Site Key")
+      setErrorMsg(t("未配置 Turnstile Site Key"))
       return
     }
     loadTurnstileScript()
@@ -69,12 +70,12 @@ export function TurnstileGate({
             void onVerified(token)
           },
           "error-callback": () => {
-            if (active) setErrorMsg("人机验证加载失败，请刷新重试。")
+            if (active) setErrorMsg(t("人机验证加载失败，请刷新重试。"))
           },
         })
       })
       .catch(() => {
-        if (active) setErrorMsg("无法加载 Cloudflare Turnstile 验证脚本。")
+        if (active) setErrorMsg(t("无法加载 Cloudflare Turnstile 验证脚本。"))
       })
 
     return () => {
@@ -95,8 +96,8 @@ export function TurnstileGate({
         <div className="flex size-11 items-center justify-center rounded-full bg-secondary text-foreground">
           <RippleIcon className="size-5 text-marker" />
         </div>
-        <h2 className="text-base font-medium">安全校验</h2>
-        <p className="text-sm text-muted-foreground">请完成人机验证以继续访问监控状态页。</p>
+        <h2 className="text-base font-medium">{t("安全校验")}</h2>
+        <p className="text-sm text-muted-foreground">{t("请完成人机验证以继续访问监控状态页。")}</p>
         <div ref={containerRef} className="flex justify-center py-2" />
         {errorMsg && <p className="text-xs text-destructive">{errorMsg}</p>}
       </Card>
@@ -111,13 +112,13 @@ export function PrivateAuthGate({ apiBase }: { apiBase?: string }) {
         <div className="flex size-11 items-center justify-center rounded-full bg-secondary text-foreground">
           <DoorIcon className="size-5" />
         </div>
-        <h2 className="text-base font-medium">私有监控站</h2>
-        <p className="text-sm text-muted-foreground">当前站点已关闭公开访问，请前往管理后台登录后查看。</p>
+        <h2 className="text-base font-medium">{t("私有监控站")}</h2>
+        <p className="text-sm text-muted-foreground">{t("当前站点已关闭公开访问，请前往管理后台登录后查看。")}</p>
         <a
           href={getAdminEntryUrl(apiBase)}
           className="inline-flex h-9 items-center justify-center rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
         >
-          前往登录
+          {t("前往登录")}
         </a>
       </Card>
     </div>
@@ -139,10 +140,10 @@ export function WsTimeoutModal({
       <Card className="w-full max-w-md flex-col gap-4 bg-popover p-6 shadow-xl">
         <div className="flex items-center gap-2.5">
           <RippleIcon className="size-4 text-warn" />
-          <h3 className="text-base font-medium">实时连接已暂停</h3>
+          <h3 className="text-base font-medium">{t("实时连接已暂停")}</h3>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          实时数据推流已达到站点设定的单次会话时长上限，已自动断开以节省连接资源。是否继续实时刷新？
+          {t("实时数据推流已达到站点设定的单次会话时长上限，已自动断开以节省连接资源。是否继续实时刷新？")}
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <button
@@ -150,14 +151,14 @@ export function WsTimeoutModal({
             onClick={onStayStatic}
             className="inline-flex h-8 items-center rounded-md border px-3 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
-            保持静态快照
+            {t("保持静态快照")}
           </button>
           <button
             type="button"
             onClick={onContinue}
             className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
           >
-            恢复实时推送
+            {t("恢复实时推送")}
           </button>
         </div>
       </Card>

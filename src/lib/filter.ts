@@ -2,19 +2,20 @@ import type { Node } from "./api.ts"
 import { countryName } from "./countries.ts"
 import { monthly } from "./cost.ts"
 import { daysUntil, percent } from "./format.ts"
+import { tk } from "./i18n.ts"
 
 /** The orders the list can be put in. `default` is the operator's own. */
 export const SORTS = [
-  ["default", "默认排序"],
-  ["name", "名称"],
+  ["default", tk("默认排序")],
+  ["name", tk("名称")],
   ["cpu", "CPU"],
-  ["mem", "内存"],
-  ["disk", "硬盘"],
-  ["traffic", "流量"],
-  ["speed", "网速"],
-  ["ping", "延迟"],
-  ["expiry", "到期"],
-  ["price", "价格"],
+  ["mem", tk("内存")],
+  ["disk", tk("硬盘")],
+  ["traffic", tk("流量")],
+  ["speed", tk("网速")],
+  ["ping", tk("延迟")],
+  ["expiry", tk("到期")],
+  ["price", tk("价格")],
 ] as const
 
 export type SortKey = (typeof SORTS)[number][0]
@@ -80,10 +81,10 @@ export type Filters = { group: string | null; region: string | null; query: stri
 export const NO_FILTERS: Filters = { group: null, region: null, query: "", sort: "default", status: null }
 
 export const STATUSES = [
-  ["offline", "离线"],
-  ["traffic", "流量预警"],
-  ["expiring", "即将到期"],
-  ["private", "隐藏"],
+  ["offline", tk("离线")],
+  ["traffic", tk("流量预警")],
+  ["expiring", tk("即将到期")],
+  ["private", tk("隐藏")],
 ] as const
 export type Status = (typeof STATUSES)[number][0]
 

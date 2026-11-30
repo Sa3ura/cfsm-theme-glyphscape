@@ -1,3 +1,5 @@
+import { getLang, type Lang } from "./i18n"
+
 /**
  * Where a country's marker sits on the globe: latitude and longitude of its
  * capital, or of the city its servers are usually in where the two differ and
@@ -65,18 +67,22 @@ export function placeOf(code: string): [number, number] | undefined {
   return PLACES[code.toUpperCase()]
 }
 
-// Built on first use. The short style is what gives 香港 rather than
-// 中国香港特别行政区; a browser without Intl.DisplayNames gets the code back.
-let names: Intl.DisplayNames | null | undefined
+// Built on first use, one per UI language. The short style is what gives 香港
+// rather than 中国香港特别行政区; a browser without Intl.DisplayNames gets the code back.
+const NAMES = new Map<Lang, Intl.DisplayNames | null>()
+const LOCALE: Record<Lang, string> = { zh: "zh-CN", "zh-TW": "zh-TW", en: "en" }
 
-/** The country's name as zh-CN writes it, or the code itself where the browser has none. */
+/** The country's name in the UI language, or the code itself where the browser has none. */
 export function countryName(code: string): string {
+  const lang = getLang()
+  let names = NAMES.get(lang)
   if (names === undefined) {
     try {
-      names = new Intl.DisplayNames(["zh-CN"], { type: "region", style: "short" })
+      names = new Intl.DisplayNames([LOCALE[lang]], { type: "region", style: "short" })
     } catch {
       names = null
     }
+    NAMES.set(lang, names)
   }
   try {
     return names?.of(code.toUpperCase()) ?? code

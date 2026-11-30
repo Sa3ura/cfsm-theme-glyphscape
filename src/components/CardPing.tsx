@@ -5,6 +5,7 @@ import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { evenGrain, nodeThroughput, SPEED_GAP, type Node } from "@/lib/api"
 import { getCfsmCarriers, isProbeHiddenValue, orderCarriers } from "@/lib/cfsmAdapter"
 import { rate } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
 import type { RouteEntry } from "@/lib/routeType"
 import { cn } from "@/lib/utils"
@@ -235,11 +236,11 @@ function lossTone(loss: number): string {
   return "text-muted-foreground"
 }
 
-const ms = (v: number | null | undefined) =>
-  v === undefined ? "—" : v === null ? "超时" : `${Math.round(v)} ms`
+const ms = (v: number | null | undefined, tight = false) =>
+  v === undefined ? "—" : v === null ? t("超时") : `${Math.round(v)}${tight ? "" : " "}ms`
 
 function hhmm(tsMs: number | undefined, withSeconds = false): string {
-  if (!tsMs) return "近期"
+  if (!tsMs) return t("近期")
   const normalized = tsMs < 1e12 ? tsMs * 1000 : tsMs
   const d = new Date(normalized)
   const base = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
@@ -385,12 +386,13 @@ function SparkPingChart({
           return (
             <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
               <span className={cn("flex min-w-0 items-center text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? "gap-1" : "gap-1.5")}>
-                <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />
-                <ProbeLabel line={line} grid={grid} />
+                {/* In the 2 × 2 grid the name itself takes the line colour, saving the dot's width. */}
+                {!grid && <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
+                <ProbeLabel line={line} grid={grid} color={grid ? color : undefined} />
               </span>
               <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
               <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(shownVal))}>
-                <LatestValue line={line} value={shownVal} showLoss={activeTs === null} />
+                <LatestValue line={line} value={shownVal} showLoss={activeTs === null} tight={grid} />
               </span>
             </div>
           )
@@ -409,7 +411,7 @@ function SparkPingChart({
               preserveAspectRatio="none"
               className="h-full w-full overflow-visible"
               role="img"
-              aria-label="三网延迟迷你折线图"
+              aria-label={t("三网延迟迷你折线图")}
             >
               <line
                 x1={SPARK_PAD_X}
@@ -496,13 +498,13 @@ function SparkPingChart({
           </div>
 
           <div className="tnum mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground/80">
-            <span>{activeTs !== null ? hhmm(activeTs, showSeconds) : realtimeOnly ? "实时采样" : `近 ${hours} 小时`}</span>
+            <span>{activeTs !== null ? hhmm(activeTs, showSeconds) : realtimeOnly ? t("实时采样") : t("近 {n} 小时", { n: hours })}</span>
             <span>
               {model.minVal !== null && model.maxVal !== null
                 ? Math.round(model.minVal) === Math.round(model.maxVal)
                   ? `${Math.round(model.minVal)} ms`
                   : `${Math.round(model.minVal)}–${Math.round(model.maxVal)} ms`
-                : "超时"}
+                : t("超时")}
             </span>
           </div>
         </div>
@@ -511,11 +513,11 @@ function SparkPingChart({
           className="mt-1.5 flex h-9 items-center justify-center rounded-md border border-dashed border-border/70 bg-secondary/20 px-2 text-[11px] text-muted-foreground"
           data-tip={
             realtimeOnly
-              ? "后台已关闭三网详情窗口，当前通过 WebSocket 实时累积采样点后绘制曲线"
-              : "等待下一次采样到达后绘制延迟曲线"
+              ? t("后台已关闭三网详情窗口，当前通过 WebSocket 实时累积采样点后绘制曲线")
+              : t("等待下一次采样到达后绘制延迟曲线")
           }
         >
-          等待实时采样绘制曲线…
+          {t("等待实时采样绘制曲线…")}
         </div>
       )}
     </div>
@@ -531,7 +533,7 @@ type TrafficPoint = { at: number; rx: number; tx: number }
 /** `近 N 分钟` for a span of samples, seconds below a minute. */
 function spanLabel(ms: number): string {
   const sec = Math.max(1, Math.round(ms / 1000))
-  return sec < 60 ? `近 ${sec} 秒` : `近 ${Math.round(sec / 60)} 分钟`
+  return sec < 60 ? t("近 {n} 秒", { n: sec }) : t("近 {n} 分钟", { n: Math.round(sec / 60) })
 }
 
 /** Line and area paths per unbroken run: a stretch longer than `SPEED_GAP` splits the line. */
@@ -559,12 +561,32 @@ export function trafficPaths(history: TrafficPoint[], pick: (p: TrafficPoint) =>
   return { lines, areas }
 }
 
+const ROW_H = 18
+/** Below this the fill drops its footer (time span and legend): the coloured arrows carry the legend. */
+const FOOTER_MIN_H = 84
+
+/**
+ * Height (px) of a card's latency block for `lines` carriers in the given style
+ * and layout, mirroring the classes of ProbeRow / ProbeCell / CompactPingGrid /
+ * SparkPingChart. The no-latency fill takes this height so a row of mixed cards
+ * lines up instead of leaving a gap under the shorter ones.
+ */
+export function pingBlockHeight(style: PingStyle, layout: PingLayout, lines: number): number {
+  const n = Math.max(1, lines)
+  const rows = layout === "grid" && n > 1 ? Math.ceil(n / 2) : n
+  if (style === "chart") return rows * ROW_H + (rows - 1) * 4 + 6 + 52 + 4 + 15
+  if (style === "blocks" && layout === "grid" && n > 1) return rows * (ROW_H + 4 + 8) + (rows - 1) * 8
+  return rows * ROW_H + (rows - 1) * 6
+}
+
 /**
  * Fill for a card with no latency probes: the node's own up/down throughput over
  * the last minutes, accumulated in memory from the WebSocket feed (the same
  * samples as the hero chart). No extra request is made for it.
  */
-function TrafficFill({ node }: { node: Node }) {
+function TrafficFill({ node, height }: { node: Node; height: number }) {
+  const footer = height >= FOOTER_MIN_H
+  const chartMin = Math.max(16, height - ROW_H - 6 - (footer ? 19 : 0))
   // A gradient id inside `url(#…)` must not carry useId's punctuation.
   const gid = `tf${useId().replace(/[^\w-]/g, "")}`
   const [hover, setHover] = useState<number | null>(null)
@@ -599,12 +621,14 @@ function TrafficFill({ node }: { node: Node }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col text-xs">
-      <div className="flex min-h-[1.125rem] items-center justify-between gap-2">
-        <span className="shrink-0 text-muted-foreground">实时流量</span>
+    <div className="flex min-h-0 flex-1 flex-col pt-1 text-xs">
+      <div className="flex min-h-[1.125rem] items-center justify-between gap-1.5">
+        <span className="tnum shrink-0 text-muted-foreground">
+          {active && !footer ? hhmm(active.at, true) : t("实时流量")}
+        </span>
         {model && (
-          <span className="tnum inline-flex min-w-0 items-center gap-2 truncate text-[11px]">
-            {!active && <span className="text-muted-foreground">峰值</span>}
+          <span className="tnum inline-flex min-w-0 items-center gap-1.5 truncate text-[11px]">
+            {!active && <span className="text-muted-foreground">{t("峰值")}</span>}
             <span className="inline-flex items-center gap-0.5">
               <InIcon className="size-3 text-rx" />
               {rate(active ? active.rx : model.peakRx)}
@@ -620,11 +644,12 @@ function TrafficFill({ node }: { node: Node }) {
       {model ? (
         <>
           <div
-            className="relative mt-1.5 min-h-12 flex-1 select-none"
+            className="relative mt-1.5 flex-1 select-none"
+            style={{ minHeight: chartMin }}
             onPointerMove={onMove}
             onPointerLeave={() => setHover(null)}
             role="img"
-            aria-label={`实时流量曲线，${spanLabel(model.span)}，下行峰值 ${rate(model.peakRx)}，上行峰值 ${rate(model.peakTx)}`}
+            aria-label={t("实时流量曲线，{span}，下行峰值 {rx}，上行峰值 {tx}", { span: spanLabel(model.span), rx: rate(model.peakRx), tx: rate(model.peakTx) })}
           >
             <svg
               viewBox={`0 0 ${TRAFFIC_W} ${TRAFFIC_H}`}
@@ -655,19 +680,21 @@ function TrafficFill({ node }: { node: Node }) {
               />
             )}
           </div>
-          <div className="tnum mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground/80">
-            <span>{active ? hhmm(active.at, true) : spanLabel(model.span)}</span>
-            <span className="inline-flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1"><span className="h-0.5 w-2.5 rounded-full bg-rx" />下行</span>
-              <span className="inline-flex items-center gap-1"><span className="h-0 w-2.5 border-t-[1.5px] border-dashed border-tx" />上行</span>
-            </span>
-          </div>
+          {footer && (
+            <div className="tnum mt-1 flex h-[15px] items-center justify-between gap-2 text-[10px] text-muted-foreground/80">
+              <span>{active ? hhmm(active.at, true) : spanLabel(model.span)}</span>
+              <span className="inline-flex items-center gap-2.5">
+                <span className="inline-flex items-center gap-1"><span className="h-0.5 w-2.5 rounded-full bg-rx" />{t("下行")}</span>
+                <span className="inline-flex items-center gap-1"><span className="h-0 w-2.5 border-t-[1.5px] border-dashed border-tx" />{t("上行")}</span>
+              </span>
+            </div>
+          )}
         </>
       ) : (
-        <div className="mt-1.5 flex min-h-12 flex-1 flex-col justify-end">
+        <div className="mt-1.5 flex flex-1 flex-col justify-end" style={{ minHeight: chartMin + (footer ? 19 : 0) }}>
           <div className="border-t border-dashed border-muted-foreground/40" />
-          <div className="mt-1 text-[10px] text-muted-foreground/80">
-            {node.online ? "正在记录实时流量…" : "离线，暂无实时流量"}
+          <div className="mt-1 h-[15px] text-[10px] text-muted-foreground/80">
+            {node.online ? t("正在记录实时流量…") : t("离线，暂无实时流量")}
           </div>
         </div>
       )}
@@ -751,7 +778,7 @@ function PingSkeleton({ lines, style, layout }: { lines: number; style: PingStyl
       <div aria-hidden className="opacity-70">{body}</div>
       <div className="absolute inset-0 flex items-center justify-center">
         <span className="rounded-full border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground shadow-xs">
-          未配置三网监测
+          {t("未配置三网监测")}
         </span>
       </div>
     </div>
@@ -771,10 +798,11 @@ function EmptyPingSlot({ node, mode, ghostLines, style, layout }: {
     return routes && <div className="mt-3 border-t pt-2.5">{routes}</div>
   }
   return (
-    <div className={cn("mt-3 flex flex-1 flex-col border-t", mode === "info" ? "pt-2.5" : "pt-2")}>
-      {routes && <div className="mb-2">{routes}</div>}
+    // Same top padding as the latency block (pt-2 here, pt-1 inside), so both start level.
+    <div className="mt-3 flex flex-1 flex-col border-t pt-2">
+      {routes && <div className="mb-1 pt-0.5">{routes}</div>}
       {mode === "info" ? (
-        <TrafficFill node={node} />
+        <TrafficFill node={node} height={pingBlockHeight(style, layout, ghostLines)} />
       ) : (
         <PingSkeleton lines={ghostLines} style={style} layout={layout} />
       )}
@@ -812,14 +840,20 @@ export function alignProbeLineForBlocks(line: ProbeLine, lastSeenSec: number): P
 }
 
 /** Latest reading plus a loss marker (`丢` for a loss timeout, `n%` from 1 %). */
-function LatestValue({ line, value = line.latest, showLoss = true }: { line: ProbeLine; value?: number | null; showLoss?: boolean }) {
+function LatestValue({ line, value = line.latest, showLoss = true, tight = false }: {
+  line: ProbeLine
+  value?: number | null
+  showLoss?: boolean
+  /** `12ms` rather than `12 ms`, for the half-width cells of the 2 × 2 grid. */
+  tight?: boolean
+}) {
   const lossNum = typeof line.loss === "number" ? line.loss : 0
   return (
     <>
-      {ms(value)}
+      {ms(value, tight)}
       {showLoss &&
         (line.loss === null ? (
-          <span className="ml-1 text-[10px] text-hot">丢</span>
+          <span className="ml-1 text-[10px] text-hot">{t("丢")}</span>
         ) : lossNum >= 1 ? (
           <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
         ) : null)}
@@ -832,23 +866,38 @@ function LatestValue({ line, value = line.latest, showLoss = true }: { line: Pro
  * width and the badge sits beside it; in the 2 × 2 grid both may shrink, the badge
  * first, so a long route never pushes into the value or the neighbouring cell.
  */
-function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]" }: { line: ProbeLine; grid: boolean; rowsNameMax?: string }) {
+function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
+  line: ProbeLine
+  grid: boolean
+  rowsNameMax?: string
+  /** Tints the name, standing in for the chart's colour dot where space is short. */
+  color?: string
+}) {
   return (
     <>
-      <span className={cn("truncate", line.route && (grid ? "min-w-[1.5rem]" : cn("shrink-0", rowsNameMax)))}>{line.name}</span>
-      {line.route && <RouteBadge route={line.route} compact className={grid ? "shrink-[3]" : undefined} />}
+      <span
+        className={cn("truncate", line.route && (grid ? "min-w-[1.5rem]" : cn("shrink-0", rowsNameMax)))}
+        style={color ? { color } : undefined}
+      >
+        {line.name}
+      </span>
+      {line.route && <RouteBadge route={line.route} compact short={grid} className={grid ? "shrink-[3]" : undefined} />}
     </>
   )
 }
 
+/** The colour key of the latency blocks, for tooltips. */
+const toneLegend = () =>
+  t("绿 <{mid} ms · 黄 {mid}–{slow} ms · 红 ≥{slow} ms / 超时", { mid: MID_MS, slow: SLOW_MS })
+
 function probeSummary(line: ProbeLine, hours: number, realtimeOnly: boolean) {
   const lossNum = typeof line.loss === "number" ? line.loss : 0
   const lossSuffix =
-    line.loss === null ? " · 丢包 超时" : lossNum > 0 ? ` · 丢包 ${lossNum.toFixed(1)} %` : ""
+    line.loss === null ? ` · ${t("丢包 超时")}` : lossNum > 0 ? ` · ${t("丢包 {n} %", { n: lossNum.toFixed(1) })}` : ""
   const windowLabel = realtimeOnly
-    ? `实时采样窗口（后台开启三网详情可看近 ${hours} 小时历史）`
-    : `近 ${hours} 小时窗口`
-  return `${windowLabel} · 常态 ${line.typical === null ? "—" : ms(line.typical)}${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
+    ? t("实时采样窗口（后台开启三网详情可看近 {n} 小时历史）", { n: hours })
+    : t("近 {n} 小时窗口", { n: hours })
+  return `${windowLabel} · ${t("常态 {v}", { v: line.typical === null ? "—" : ms(line.typical) })}${lossSuffix}\n${toneLegend()}`
 }
 
 function ProbeBlocks({ line, realtimeOnly, className }: { line: ProbeLine; realtimeOnly: boolean; className?: string }) {
@@ -856,13 +905,13 @@ function ProbeBlocks({ line, realtimeOnly, className }: { line: ProbeLine; realt
     <span
       className={cn("-mr-px flex min-w-0", className)}
       role="img"
-      aria-label={`${line.name} 延迟色块，绿顺畅、黄偏高、红较慢或超时`}
+      aria-label={t("{name} 延迟色块，绿顺畅、黄偏高、红较慢或超时", { name: line.name })}
     >
       {line.slots.map((v, i) => (
         <span
           key={i}
           className="h-full min-w-0 flex-1 pr-px"
-          data-tip={`${v === undefined ? "未采样" : hhmm(line.slotTimes[i], realtimeOnly)} · ${v === undefined ? "无数据" : ms(v)}`}
+          data-tip={`${v === undefined ? t("未采样") : hhmm(line.slotTimes[i], realtimeOnly)} · ${v === undefined ? t("无数据") : ms(v)}`}
         >
           <span className={cn("block h-full w-full rounded-[1px]", shade(v, line.typical))} />
         </span>
@@ -918,7 +967,7 @@ function ProbeCell({ line, hours, realtimeOnly = false }: { line: ProbeLine; hou
           <ProbeLabel line={line} grid />
         </span>
         <span className={cn("tnum ml-auto shrink-0 whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
-          <LatestValue line={line} />
+          <LatestValue line={line} tight />
         </span>
       </div>
       <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2" />
@@ -934,9 +983,9 @@ function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: nu
       {lines.map((line) => {
         const lossNum = typeof line.loss === "number" ? line.loss : 0
         const lossSuffix =
-          line.loss === null ? " · 丢包 超时" : lossNum > 0 ? ` · 丢包 ${lossNum.toFixed(1)} %` : ""
+          line.loss === null ? ` · ${t("丢包 超时")}` : lossNum > 0 ? ` · ${t("丢包 {n} %", { n: lossNum.toFixed(1) })}` : ""
         const routeSuffix = line.route ? ` (${line.route.value})` : ""
-        const summary = `${line.name}${routeSuffix} · 实时延迟（近 ${hours} 小时详细曲线请点击查看）${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
+        const summary = `${line.name}${routeSuffix} · ${t("实时延迟（近 {n} 小时详细曲线请点击查看）", { n: hours })}${lossSuffix}\n${toneLegend()}`
         return (
           <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5" data-tip={summary}>
             <span className={cn("flex min-w-0 items-center text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? "gap-1" : "gap-1.5")}>
@@ -944,7 +993,7 @@ function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: nu
             </span>
             <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
             <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(line.latest))}>
-              <LatestValue line={line} />
+              <LatestValue line={line} tight={grid} />
             </span>
           </div>
         )
@@ -987,7 +1036,7 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
       <div
         role={clickable ? "button" : undefined}
         tabIndex={clickable ? 0 : undefined}
-        aria-label={clickable ? "查看网络延迟图表" : undefined}
+        aria-label={clickable ? t("查看网络延迟图表") : undefined}
         onClick={clickable ? (e) => { e.stopPropagation(); onOpen(node.id, "latency") } : undefined}
         onKeyDown={clickable ? (e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -1041,18 +1090,18 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
     ? `${lines
         .map((l) => {
           const lossStr =
-            l.loss === null ? " · 丢包 超时" : typeof l.loss === "number" && l.loss >= 1 ? ` · 丢包 ${l.loss.toFixed(1)} %` : ""
+            l.loss === null ? ` · ${t("丢包 超时")}` : typeof l.loss === "number" && l.loss >= 1 ? ` · ${t("丢包 {n} %", { n: l.loss.toFixed(1) })}` : ""
           const routeStr = l.route ? ` (${l.route.value})` : ""
           return `${l.name}${routeStr} ${ms(l.latest)}${lossStr}`
         })
-        .join("\n")}${clickable ? "\n点击查看延迟图表" : ""}`
+        .join("\n")}${clickable ? `\n${t("点击查看延迟图表")}` : ""}`
     : undefined
 
   return (
     <div
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
-      aria-label={clickable ? "查看网络延迟图表" : undefined}
+      aria-label={clickable ? t("查看网络延迟图表") : undefined}
       data-tip={cellTip}
       onClick={clickable ? (e) => { e.stopPropagation(); onOpen(node.id, "latency") } : undefined}
       onKeyDown={clickable ? (e) => {
@@ -1073,7 +1122,7 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
             {lines.map((l, i) => (
               <span key={l.key} className={latencyTone(l.latest)}>
                 {i > 0 && <span className="text-muted-foreground"> · </span>}
-                {l.latest === undefined ? "—" : l.latest === null ? "超时" : Math.round(l.latest)}
+                {l.latest === undefined ? "—" : l.latest === null ? t("超时") : Math.round(l.latest)}
               </span>
             ))}
             {lines.some((l) => typeof l.latest === "number") && <span className="text-muted-foreground"> ms</span>}
@@ -1100,7 +1149,7 @@ export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onCli
         {" "}
         <span className={latencyTone(l.latest)}>{ms(l.latest)}</span>
         {l.loss === null ? (
-          <span className="ml-1 text-[11px] text-hot">(丢包超时)</span>
+          <span className="ml-1 text-[11px] text-hot">({t("丢包超时")})</span>
         ) : typeof l.loss === "number" && l.loss > 0 ? (
           <span className={cn("ml-1 text-[11px]", lossTone(l.loss))}>({l.loss.toFixed(1)}%)</span>
         ) : null}
@@ -1112,7 +1161,7 @@ export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onCli
     <button
       type="button"
       onClick={onClick}
-      data-tip="查看网络延迟图表"
+      data-tip={t("查看网络延迟图表")}
       className="cursor-pointer rounded-sm text-right outline-none hover:underline hover:decoration-border hover:underline-offset-4 focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       {content}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react"
 import type { Config } from "@/lib/config"
+import { LANG_LABELS, LANGS, t, tk, type Lang } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const BUTTON_CLS =
@@ -131,14 +132,14 @@ function CarrierOrder({
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-muted-foreground">线路顺序</span>
+        <span className="text-muted-foreground">{t("线路顺序")}</span>
         <button
           type="button"
           disabled={!order}
           onClick={() => onChange("")}
           className="cursor-pointer text-[11px] text-muted-foreground transition-opacity hover:text-foreground disabled:pointer-events-none disabled:opacity-0"
         >
-          恢复默认
+          {t("恢复默认")}
         </button>
       </div>
       <ol className="relative space-y-1 rounded-md bg-secondary/60 p-1">
@@ -156,8 +157,8 @@ function CarrierOrder({
             <span className="flex shrink-0 items-center gap-0.5">
               {(
                 [
-                  [-1, ChevronUp, `${c.name} 上移`],
-                  [1, ChevronDown, `${c.name} 下移`],
+                  [-1, ChevronUp, t("{name} 上移", { name: c.name })],
+                  [1, ChevronDown, t("{name} 下移", { name: c.name })],
                 ] as const
               ).map(([step, Icon, label]) => (
                 <button
@@ -195,6 +196,8 @@ export function SettingsMenu({
   onUpdate,
   onSaveServer,
   onResetLocal,
+  lang,
+  onLang,
 }: {
   config: Config
   carriers: CarrierOption[]
@@ -202,6 +205,9 @@ export function SettingsMenu({
   onUpdate: (patch: Partial<Config>) => void
   onSaveServer: () => Promise<{ ok: boolean; message: string }>
   onResetLocal: () => void
+  /** The visitor's own language choice (`language_preference`), null when following the site. */
+  lang: Lang | null
+  onLang: (lang: Lang | null) => void
 }) {
   // "closing" keeps the panel mounted while it plays its way out.
   const [phase, setPhase] = useState<"closed" | "open" | "closing">("closed")
@@ -256,8 +262,8 @@ export function SettingsMenu({
     <div ref={boxRef} className="relative">
       <button
         type="button"
-        aria-label="主题设置"
-        data-tip={open ? undefined : "主题设置"}
+        aria-label={t("主题设置")}
+        data-tip={open ? undefined : t("主题设置")}
         aria-expanded={open}
         onClick={() => {
           if (open) close()
@@ -274,50 +280,61 @@ export function SettingsMenu({
       {phase !== "closed" && (
         <div
           role="dialog"
-          aria-label="主题偏好"
+          aria-label={t("主题偏好")}
           data-closing={phase === "closing" ? "" : undefined}
           className="settings-panel absolute top-full right-0 z-50 mt-2 max-h-[calc(100svh-5rem)] w-72 overflow-y-auto rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg"
         >
           <Item i={row++}>
             <div className="mb-3 flex items-center justify-between border-b pb-2">
-              <span className="text-xs font-medium">字景 · 显示偏好</span>
+              <span className="text-xs font-medium">{t("字景 · 显示偏好")}</span>
               <button
                 type="button"
                 onClick={() => {
                   onResetLocal()
-                  setNotice("已恢复服务端默认设置")
+                  setNotice(t("已恢复服务端默认设置"))
                 }}
                 className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
               >
-                重置本地
+                {t("重置本地")}
               </button>
             </div>
           </Item>
 
           <div className="space-y-2.5 text-xs">
+            <Item i={row++}>
+              <div className="pb-1">
+                <Segmented
+                  label={t("界面语言")}
+                  value={lang ?? "site"}
+                  items={[["site", t("跟随站点")], ...LANGS.map((code) => [code, LANG_LABELS[code]] as const)]}
+                  onChange={(val) => onLang(val === "site" ? null : val)}
+                />
+              </div>
+            </Item>
+
             {(
               [
-                ["show_summary", "显示页首总览"],
-                ["show_globe", "显示点阵地球仪"],
-                ["show_groups", "显示节点分组"],
-                ["show_toolbar", "显示搜索与排序"],
-                ["show_ping", "显示三网延迟"],
-                ["show_price", "显示节点价格与剩余"],
-                ["show_cost", "显示总览月均支出"],
-                ["pond_feed", "池塘点击撒鱼食"],
+                ["show_summary", tk("显示页首总览")],
+                ["show_globe", tk("显示点阵地球仪")],
+                ["show_groups", tk("显示节点分组")],
+                ["show_toolbar", tk("显示搜索与排序")],
+                ["show_ping", tk("显示三网延迟")],
+                ["show_price", tk("显示节点价格与剩余")],
+                ["show_cost", tk("显示总览月均支出")],
+                ["pond_feed", tk("池塘点击撒鱼食")],
               ] as const
             ).map(([key, label]) => (
               <Item key={key} i={row++}>
-                <Switch checked={config[key]} label={label} onChange={(next) => onUpdate({ [key]: next })} />
+                <Switch checked={config[key]} label={t(label)} onChange={(next) => onUpdate({ [key]: next })} />
               </Item>
             ))}
 
             <Item i={row++}>
               <div className="pt-1">
                 <Segmented
-                  label="默认场景"
+                  label={t("默认场景")}
                   value={sceneSetting}
-                  items={[["pond", "锦鲤"], ["wraith", "幽灵"], ["off", "关闭"]]}
+                  items={[["pond", t("锦鲤")], ["wraith", t("幽灵")], ["off", t("关闭")]]}
                   onChange={(val) => onUpdate(val === "off" ? { pond: false } : { pond: true, scene: val })}
                 />
               </div>
@@ -325,18 +342,18 @@ export function SettingsMenu({
 
             <Item i={row++}>
               <Segmented
-                label="延迟样式"
+                label={t("延迟样式")}
                 value={config.ping_style}
-                items={[["blocks", "色块"], ["chart", "曲线"], ["compact", "数值"]]}
+                items={[["blocks", t("色块")], ["chart", t("曲线")], ["compact", t("数值")]]}
                 onChange={(val) => onUpdate({ ping_style: val })}
               />
             </Item>
 
             <Item i={row++}>
               <Segmented
-                label="延迟排列"
+                label={t("延迟排列")}
                 value={config.ping_layout}
-                items={[["rows", "单列"], ["grid", "双列"]]}
+                items={[["rows", t("单列")], ["grid", t("双列")]]}
                 onChange={(val) => onUpdate({ ping_layout: val })}
               />
             </Item>
@@ -347,25 +364,25 @@ export function SettingsMenu({
 
             <Item i={row++}>
               <Segmented
-                label="无三网卡片"
+                label={t("无三网卡片")}
                 value={config.empty_ping_mode}
-                items={[["auto", "自动"], ["compact", "紧凑"], ["info", "补位"], ["placeholder", "占位"]]}
+                items={[["auto", t("自动")], ["compact", t("紧凑")], ["info", t("补位")], ["placeholder", t("占位")]]}
                 onChange={(val) => onUpdate({ empty_ping_mode: val })}
               />
             </Item>
 
             <Item i={row++}>
               <Segmented
-                label="总览最高"
+                label={t("总览最高")}
                 value={config.hero_peak}
-                items={[["cpu", "CPU"], ["mem", "内存"], ["net", "带宽"]]}
+                items={[["cpu", "CPU"], ["mem", t("内存")], ["net", t("带宽")]]}
                 onChange={(val) => onUpdate({ hero_peak: val })}
               />
             </Item>
 
             <Item i={row++}>
               <Segmented
-                label="主要货币"
+                label={t("主要货币")}
                 value={config.primary_currency}
                 items={[["CNY", "CNY"], ["USD", "USD"]]}
                 onChange={(val) => onUpdate({ primary_currency: val })}
@@ -374,9 +391,9 @@ export function SettingsMenu({
 
             <Item i={row++}>
               <Segmented
-                label="锦鲤数量"
+                label={t("锦鲤数量")}
                 value={config.pond_fish}
-                items={[["auto", "自动"], ["few", "少"], ["many", "多"]]}
+                items={[["auto", t("自动")], ["few", t("少")], ["many", t("多")]]}
                 onChange={(val) => onUpdate({ pond_fish: val })}
               />
             </Item>
@@ -394,7 +411,7 @@ export function SettingsMenu({
                   {saving && (
                     <span aria-hidden className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" />
                   )}
-                  {saving ? "保存中…" : "保存为全站默认设置"}
+                  {saving ? t("保存中…") : t("保存为全站默认设置")}
                 </button>
               </div>
             </Item>

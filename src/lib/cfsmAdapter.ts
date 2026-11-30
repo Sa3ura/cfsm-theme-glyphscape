@@ -8,6 +8,7 @@ import type {
   SysConfig
 } from '@/types/cfsm'
 import type { Node } from './api'
+import { t } from './i18n'
 import { extractServerRoutes } from './routeType'
 
 const MB = 1024 * 1024
@@ -189,14 +190,14 @@ export function orderCarriers<T extends { key: string }>(list: readonly T[], ord
 
 export function getCfsmCarriers(config?: Partial<SiteConfig> | null): CfsmCarrierMeta[] {
   return [
-    { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: config?.custom_ct_name || '电信' },
-    { key: 'cu', id: 2, pingField: 'ping_cu', lossField: 'loss_cu', windowKey: 'cu', name: config?.custom_cu_name || '联通' },
-    { key: 'cm', id: 3, pingField: 'ping_cm', lossField: 'loss_cm', windowKey: 'cm', name: config?.custom_cm_name || '移动' },
+    { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: config?.custom_ct_name || t('电信') },
+    { key: 'cu', id: 2, pingField: 'ping_cu', lossField: 'loss_cu', windowKey: 'cu', name: config?.custom_cu_name || t('联通') },
+    { key: 'cm', id: 3, pingField: 'ping_cm', lossField: 'loss_cm', windowKey: 'cm', name: config?.custom_cm_name || t('移动') },
     { key: 'bd', id: 4, pingField: 'ping_bd', lossField: 'loss_bd', windowKey: 'bd', name: config?.custom_bd_name || 'BGP' },
-    { key: 'node_1', id: 5, pingField: 'ping_node_1', lossField: 'loss_node_1', windowKey: 'node_1', name: config?.node_1_name || '节点 1' },
-    { key: 'node_2', id: 6, pingField: 'ping_node_2', lossField: 'loss_node_2', windowKey: 'node_2', name: config?.node_2_name || '节点 2' },
-    { key: 'node_3', id: 7, pingField: 'ping_node_3', lossField: 'loss_node_3', windowKey: 'node_3', name: config?.node_3_name || '节点 3' },
-    { key: 'node_4', id: 8, pingField: 'ping_node_4', lossField: 'loss_node_4', windowKey: 'node_4', name: config?.node_4_name || '节点 4' }
+    { key: 'node_1', id: 5, pingField: 'ping_node_1', lossField: 'loss_node_1', windowKey: 'node_1', name: config?.node_1_name || t('节点 {n}', { n: 1 }) },
+    { key: 'node_2', id: 6, pingField: 'ping_node_2', lossField: 'loss_node_2', windowKey: 'node_2', name: config?.node_2_name || t('节点 {n}', { n: 2 }) },
+    { key: 'node_3', id: 7, pingField: 'ping_node_3', lossField: 'loss_node_3', windowKey: 'node_3', name: config?.node_3_name || t('节点 {n}', { n: 3 }) },
+    { key: 'node_4', id: 8, pingField: 'ping_node_4', lossField: 'loss_node_4', windowKey: 'node_4', name: config?.node_4_name || t('节点 {n}', { n: 4 }) }
   ]
 }
 

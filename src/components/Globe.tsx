@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 
 import { countryName } from "@/lib/countries"
+import { t } from "@/lib/i18n"
 import {
   cruiseLat,
   type Region,
@@ -646,7 +647,7 @@ export function Globe({ markers, selected, onPick }: {
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={`节点分布：${markers.map((m) => `${countryName(m.code)} ${m.count} 台`).join("，") || "暂无节点"}`}
+        aria-label={t("节点分布：{list}", { list: markers.map((m) => t("{place} {n} 台", { place: countryName(m.code), n: m.count })).join(t("，")) || t("暂无节点") })}
         // Sideways drags turn the globe; an up-and-down one still scrolls the
         // page, or a phone could not get past it.
         className="size-full cursor-grab touch-pan-y select-none"
@@ -659,7 +660,7 @@ export function Globe({ markers, selected, onPick }: {
         >
           <span className="font-medium">{countryName(pointed.code)}</span>
           <span className="tnum ml-1.5 text-muted-foreground">
-            {pointed.count} 台{pointed.online < pointed.count ? ` · ${pointed.online} 在线` : ""}
+            {t("{n} 台", { n: pointed.count })}{pointed.online < pointed.count ? ` · ${t("{n} 在线", { n: pointed.online })}` : ""}
           </span>
         </div>
       )}

@@ -1,5 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
+import { getLang, t } from "@/lib/i18n"
+
 import { RING } from "./chart"
 
 export type Range = [number, number]
@@ -14,7 +16,13 @@ type Mode = "from" | "to" | "move"
 // "11月20日 14:32", whatever the window. Its value is an epoch in milliseconds,
 // which read aloud is a thirteen-digit number, and the axis's own "14:32"
 // leaves out the day on a window of a day.
-const SPOKEN = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })
+const SPOKEN = new Map<string, Intl.DateTimeFormat>()
+const spoken = (ms: number) => {
+  const locale = getLang() === "zh" ? "zh-CN" : getLang()
+  let f = SPOKEN.get(locale)
+  if (!f) SPOKEN.set(locale, (f = new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })))
+  return f.format(ms)
+}
 
 /** `r` moved by `dt` in `mode`, held within `[w0, w1]` and no narrower than `min`. */
 function shift([a, b]: Range, mode: Mode, dt: number, [w0, w1]: Range, min: number): Range {
@@ -126,7 +134,7 @@ export function RangeControl({ window, value, onChange, label, inset }: {
       aria-valuemin={w0}
       aria-valuemax={w1}
       aria-valuenow={Math.round(ts)}
-      aria-valuetext={SPOKEN.format(ts)}
+      aria-valuetext={spoken(ts)}
       data-tip={`${name} · ${label(ts)}`}
       onPointerDown={grab(mode)}
       {...pointer}
@@ -160,8 +168,8 @@ export function RangeControl({ window, value, onChange, label, inset }: {
         className={`absolute inset-y-0 bg-accent ${draft ? "cursor-grabbing" : "cursor-grab"}`}
         style={{ left: at(range[0]), right: `calc(100% - ${at(range[1])})` }}
       />
-      {handle("from", range[0], "缩放起点")}
-      {handle("to", range[1], "缩放终点")}
+      {handle("from", range[0], t("缩放起点"))}
+      {handle("to", range[1], t("缩放终点"))}
     </div>
   )
 }

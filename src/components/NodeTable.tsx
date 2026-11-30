@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, uptime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const COLUMNS_PING = "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3"
@@ -39,15 +40,15 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
     <Card className="flex-col overflow-x-auto bg-card">
       <div className={ping ? "min-w-[72rem]" : "min-w-[62rem]"}>
         <div className={cn(columns, "border-b px-4 py-2.5 text-xs text-muted-foreground")}>
-          <span>节点</span>
-          <span>状态</span>
+          <span>{t("节点")}</span>
+          <span>{t("状态")}</span>
           <span>CPU</span>
-          <span>内存</span>
-          <span>硬盘</span>
-          <span>网速</span>
-          {ping && <span>延迟</span>}
-          <span>本期流量</span>
-          <span>{price ? "价格 · 剩余" : "到期"}</span>
+          <span>{t("内存")}</span>
+          <span>{t("硬盘")}</span>
+          <span>{t("网速")}</span>
+          {ping && <span>{t("延迟")}</span>}
+          <span>{t("本期流量")}</span>
+          <span>{price ? t("价格 · 剩余") : t("到期")}</span>
         </div>
         {nodes.map((n) => (
           <Row key={n.id} n={n} price={price} ping={ping} rates={rates} primary={primary} onOpen={onOpen} />
@@ -95,14 +96,14 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
           <span className="truncate text-sm font-medium" data-tip={n.name} data-tip-overflow="">{n.name}</span>
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? `${n.cpu_cores} 核` : ""].filter(Boolean).join(" · ") || "等待首次上报"}
+          {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? t("{n} 核", { n: n.cpu_cores }) : ""].filter(Boolean).join(" · ") || t("等待首次上报")}
         </div>
         {n.routes.length > 0 && <RouteStrip routes={n.routes} compact className="mt-1.5" />}
       </div>
       <div className="tnum min-w-0 text-xs">
         <div className="flex items-center gap-1.5">
           <span className={cn("size-1.5 shrink-0 rounded-full", n.online ? "bg-online" : deployed(n) ? "bg-offline" : "bg-muted-foreground/40")} />
-          {n.online ? "在线" : deployed(n) ? "离线" : "未接入"}
+          {n.online ? t("在线") : deployed(n) ? t("离线") : t("未接入")}
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
           {n.online ? (m ? uptime(m.uptime) : "") : deployed(n) && sinceSeen(n) >= 60 ? uptime(sinceSeen(n)) : ""}
@@ -121,27 +122,27 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
           <Bar pct={percent(used, n.traffic_limit)} foot={`${bytes(used)} / ${bytes(n.traffic_limit)}`} />
         ) : (
           <div className="tnum text-xs">
-            {bytes(used)} <span className="text-muted-foreground">· {FOREVER}</span>
+            {bytes(used)} <span className="text-muted-foreground">· {t(FOREVER)}</span>
           </div>
         )}
       </div>
       <div className="tnum min-w-0 text-xs">
         {showPrice && (
-          <div className="truncate" data-tip={billed ? `账单 ${money(n.price, code)}` : undefined}>
+          <div className="truncate" data-tip={billed ? t("账单 {v}", { v: money(n.price, code) }) : undefined}>
             {n.price > 0 ? (
               <>
                 {billed ? `≈${pick(billed)}` : money(n.price, code)}
                 <span className="text-muted-foreground"> / {cycle(n.billing_cycle)}</span>
               </>
             ) : (
-              <span className="text-muted-foreground">免费</span>
+              <span className="text-muted-foreground">{t("免费")}</span>
             )}
           </div>
         )}
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          {showPrice && worth ? `剩余 ${pick(worth)} · ` : ""}
+          {showPrice && worth ? `${t("剩余")} ${pick(worth)} · ` : ""}
           <span className={days !== null && days < 0 ? "text-hot" : days !== null && days <= 7 ? "text-warn" : undefined}>
-            {days === null ? "长期" : days < 0 ? `已过期 ${-days} 天` : days === 0 ? "今天到期" : `${days} 天到期`}
+            {days === null ? t("长期") : days < 0 ? t("已过期 {n} 天", { n: -days }) : days === 0 ? t("今天到期") : t("{n} 天到期", { n: days })}
           </span>
         </div>
       </div>

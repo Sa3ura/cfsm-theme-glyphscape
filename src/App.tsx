@@ -17,6 +17,7 @@ import { useCfsmNodes } from "@/lib/api"
 import { loadSiteConfigsOnce, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getCfsmCarriers } from "@/lib/cfsmAdapter"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
+import { t, useLanguage } from "@/lib/i18n"
 import {
   clearLocalPrefs,
   DEFAULTS,
@@ -296,7 +297,7 @@ export default function App() {
     const primary = entries.find((e) => e.config)?.config ?? null
     if (!primary) {
       const errEntry = entries.find((e) => e.error)
-      setConfigError(errEntry?.error || "无法连接到 CF-Server-Monitor 后端")
+      setConfigError(errEntry?.error || t("无法连接到 CF-Server-Monitor 后端"))
       return
     }
     setConfigError(null)
@@ -319,7 +320,7 @@ export default function App() {
       const entries = await loadSiteConfigsOnce()
       applySiteEntries(entries)
     } catch (err) {
-      setConfigError(err instanceof Error ? err.message : "加载站点配置失败")
+      setConfigError(err instanceof Error ? err.message : t("加载站点配置失败"))
     } finally {
       setConfigLoading(false)
     }
@@ -344,6 +345,9 @@ export default function App() {
     () => sites.find((e) => e.config)?.config ?? null,
     [sites],
   )
+  // Follows the admin panel's language. Hero and the list are keyed on it so their
+  // memoised components re-read `t`; everything else re-renders with App.
+  const { lang, pref: langPref, choose: chooseLang } = useLanguage(primaryConfig?.default_language)
   const authorized = useMemo(
     () => sites.some((e) => Boolean(e.config?.authorization)),
     [sites],
@@ -545,9 +549,9 @@ export default function App() {
             : entry,
         ),
       )
-      return { ok: true, message: "已保存至服务端" }
+      return { ok: true, message: t("已保存至服务端") }
     }
-    return { ok: false, message: res.error || "保存失败（需要管理员权限）" }
+    return { ok: false, message: res.error || t("保存失败（需要管理员权限）") }
   }, [config, primaryConfig])
 
   const handleResetLocalConfig = useCallback(() => {
@@ -564,7 +568,7 @@ export default function App() {
   if (configLoading) {
     return (
       <div className="relative isolate grid min-h-svh place-items-center p-6 text-sm text-muted-foreground">
-        <span>加载中…</span>
+        <span>{t("加载中…")}</span>
       </div>
     )
   }
@@ -572,7 +576,7 @@ export default function App() {
   if (configError && !primaryConfig) {
     return (
       <div className="relative isolate grid min-h-svh place-items-center p-6">
-        <EmptyState alert title="状态页加载失败" action={{ label: "重试", onClick: () => void initConfigs() }}>
+        <EmptyState alert title={t("状态页加载失败")} action={{ label: t("重试"), onClick: () => void initConfigs() }}>
           {configError}
         </EmptyState>
       </div>
@@ -612,7 +616,7 @@ export default function App() {
             }}
             className="sr-only rounded-full border bg-popover px-4 py-2 text-sm shadow-sm outline-none focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            跳到节点列表
+            {t("跳到节点列表")}
           </a>
         )}
 
@@ -642,7 +646,7 @@ export default function App() {
                 className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap sm:h-8 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
               >
                 <DoorIcon className="size-4" />
-                {authorized ? "后台" : "登录"}
+                {authorized ? t("后台") : t("登录")}
               </a>
               <span className="mx-1 h-4 w-px bg-border" aria-hidden />
               {config.pond && canFetchServers && (
@@ -657,6 +661,8 @@ export default function App() {
                   onUpdate={updateLocalConfig}
                   onSaveServer={handleSaveServerConfig}
                   onResetLocal={handleResetLocalConfig}
+                  lang={langPref}
+                  onLang={chooseLang}
                 />
               )}
             </div>
@@ -673,11 +679,12 @@ export default function App() {
 
           {canFetchServers && (
             open !== null ? (
-              selected ? <NodeHead node={selected} onBack={() => go(null)} /> : <div className="h-28" />
+              selected ? <NodeHead key={lang} node={selected} onBack={() => go(null)} /> : <div className="h-28" />
             ) : !nodes ? (
               <div className="h-[22rem]" />
             ) : (
               <Hero
+                key={lang}
                 nodes={overview}
                 scope={view.inGroup}
                 region={view.region}
@@ -694,7 +701,9 @@ export default function App() {
           )}
         </div>
 
-        <main ref={listRef} id="nodes" tabIndex={-1} className="mx-auto w-full max-w-[1320px] flex-1 scroll-mt-4 space-y-5 px-4 pb-10 outline-none sm:px-6">
+        {/* Keyed on the language, like Hero above: their memoised parts re-read `t` on a switch.
+            The header is not, so the settings panel stays open while the language changes. */}
+        <main key={lang} ref={listRef} id="nodes" tabIndex={-1} className="mx-auto w-full max-w-[1320px] flex-1 scroll-mt-4 space-y-5 px-4 pb-10 outline-none sm:px-6">
           {authRequired ? (
             <PrivateAuthGate apiBase={getApiBases()[0]} />
           ) : turnstileRequired ? (
@@ -729,8 +738,8 @@ export default function App() {
                   </Card>
                 ) : (
                   <div className="py-10">
-                    <EmptyState icon={SearchIcon} title="找不到这个节点" action={{ label: "返回全部节点", onClick: () => go(null), icon: BackIcon }}>
-                      它可能已被删除，或当前无权查看。
+                    <EmptyState icon={SearchIcon} title={t("找不到这个节点")} action={{ label: t("返回全部节点"), onClick: () => go(null), icon: BackIcon }}>
+                      {t("它可能已被删除，或当前无权查看。")}
                     </EmptyState>
                   </div>
                 )
@@ -782,7 +791,7 @@ export default function App() {
             <a className="hover:text-foreground" href="https://github.com/Sa3ura/cfsm-theme-glyphscape" target="_blank" rel="noreferrer">cfsm-theme-glyphscape</a>
             {" "}
             <span className="opacity-75">
-              (基于{" "}
+              ({t("基于")}{" "}
               <a className="hover:text-foreground" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>)
             </span>
           </p>

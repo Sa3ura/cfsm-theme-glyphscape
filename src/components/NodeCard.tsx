@@ -14,6 +14,7 @@ import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, sinceSeen, uptime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const DISTROS: [string, SimpleIcon][] = [
@@ -54,13 +55,13 @@ type Tone = "online" | "offline" | "fresh"
 function statusOf(node: Node): { word: string; label: string; full: string | undefined; tone: Tone } {
   const down = sinceSeen(node)
   const short = (seconds: number) =>
-    seconds >= 86400 ? `${Math.floor(seconds / 86400)} 天` : seconds >= 3600 ? `${Math.floor(seconds / 3600)} 小时` : uptime(seconds)
-  const word = node.online ? "在线" : deployed(node) ? "离线" : "未接入"
+    seconds >= 86400 ? t("{n} 天", { n: Math.floor(seconds / 86400) }) : seconds >= 3600 ? t("{n} 小时", { n: Math.floor(seconds / 3600) }) : uptime(seconds)
+  const word = node.online ? t("在线") : deployed(node) ? t("离线") : t("未接入")
   const label = node.online ? (node.metrics?.uptime ? short(node.metrics.uptime) : "") : deployed(node) && down >= 60 ? short(down) : ""
   const full = node.online
-    ? (node.metrics?.uptime ? `已运行 ${uptime(node.metrics.uptime)}` : "在线")
+    ? (node.metrics?.uptime ? t("已运行 {v}", { v: uptime(node.metrics.uptime) }) : t("在线"))
     : deployed(node) && down >= 60
-      ? `离线 ${uptime(down)}`
+      ? t("离线 {v}", { v: uptime(down) })
       : word
   return { word, label, full, tone: node.online ? "online" : deployed(node) ? "offline" : "fresh" }
 }
@@ -115,15 +116,15 @@ const OsIcon = memo(function OsIcon({ os }: { os: string }) {
 function trafficFoot(node: Node) {
   return node.traffic_limit > 0
     ? pair(monthUsage(node), node.traffic_limit)
-    : `${bytes(monthUsage(node))} · ${FOREVER}`
+    : `${bytes(monthUsage(node))} · ${t(FOREVER)}`
 }
 
 function Expiry({ days }: { days: number | null }) {
-  if (days === null) return <span className="text-xs text-muted-foreground" data-tip="没有到期日">长期</span>
+  if (days === null) return <span className="text-xs text-muted-foreground" data-tip={t("没有到期日")}>{t("长期")}</span>
   const tone = days < 0 ? "text-hot" : days <= 7 ? "text-warn" : "text-muted-foreground"
   return (
     <span className={cn("tnum text-xs", tone)}>
-      {days < 0 ? `已过期 ${-days} 天` : days === 0 ? "今天到期" : `${days} 天后到期`}
+      {days < 0 ? t("已过期 {n} 天", { n: -days }) : days === 0 ? t("今天到期") : t("{n} 天后到期", { n: days })}
     </span>
   )
 }
@@ -146,7 +147,7 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
     <div className="mt-2.5 flex items-center justify-between gap-3 text-xs">
       <span
         className="tnum inline-flex min-w-0 items-center gap-1.5"
-        data-tip={billed ? `账单 ${money(node.price, code)}` : undefined}
+        data-tip={billed ? t("账单 {v}", { v: money(node.price, code) }) : undefined}
       >
         <TagIcon className="size-3 shrink-0 text-muted-foreground" />
         {node.price > 0 ? (
@@ -155,15 +156,15 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
             <span className="text-muted-foreground"> / {cycle(node.billing_cycle)}</span>
           </span>
         ) : (
-          <span className="text-muted-foreground">免费</span>
+          <span className="text-muted-foreground">{t("免费")}</span>
         )}
       </span>
       {left !== null && (
         <span
           className="tnum inline-flex min-w-0 shrink-0 items-baseline gap-1.5"
-          data-tip={`剩余 ${days} 天按当前价格折算${worth ? `：${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
+          data-tip={`${t("剩余 {n} 天按当前价格折算", { n: days })}${worth ? `${t("：")}${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
         >
-          <span className="text-muted-foreground">剩余</span>
+          <span className="text-muted-foreground">{t("剩余")}</span>
           <span className="font-medium">{worth ? pick(worth) : money(left, code)}</span>
         </span>
       )}
@@ -191,7 +192,7 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, show
         <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           {os && <OsIcon os={os} />}
           <span className="truncate">
-            {os ? [osName(os), virt !== "none" && virt, arch].filter(Boolean).join(" · ") : "等待首次上报"}
+            {os ? [osName(os), virt !== "none" && virt, arch].filter(Boolean).join(" · ") : t("等待首次上报")}
           </span>
         </p>
       </div>
@@ -260,34 +261,34 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
           <div className={cn("flex flex-1 flex-col", !node.online && "text-muted-foreground [&_.bg-muted]:opacity-40")}>
           <div className="mt-4 mb-4 grid grid-cols-2 gap-x-4 gap-y-4">
             <Meter
-              label={`CPU ${node.cpu_cores} 核`}
+              label={t("CPU {n} 核", { n: node.cpu_cores })}
               pct={m ? m.cpu : null}
-              foot={m ? `负载 ${m.load.map((n) => n.toFixed(2)).join(" ")}` : "—"}
+              foot={m ? t("负载 {v}", { v: m.load.map((n) => n.toFixed(2)).join(" ") }) : "—"}
             />
             <Meter
-              label="内存"
+              label={t("内存")}
               pct={m ? percent(m.mem_used, m.mem_total) : null}
               foot={m ? pair(m.mem_used, m.mem_total) : bytes(node.mem_total)}
             />
             <Meter
-              label="硬盘"
+              label={t("硬盘")}
               pct={m ? percent(m.disk_used, m.disk_total) : null}
               foot={m ? pair(m.disk_used, m.disk_total) : bytes(node.disk_total)}
             />
             {showTf ? (
               <Meter
-                label="流量"
+                label={t("流量")}
                 pct={node.traffic_limit > 0 ? percent(monthUsage(node), node.traffic_limit) : null}
-                empty={FOREVER}
+                empty={t(FOREVER)}
                 warn={TRAFFIC_WARN}
                 foot={trafficFoot(node)}
               />
             ) : (
               <Meter
-                label="连接"
+                label={t("连接")}
                 pct={null}
                 empty={m ? `${m.tcp} / ${m.udp}` : "—"}
-                foot={m ? `进程 ${m.procs}` : "—"}
+                foot={m ? `${t("进程")} ${m.procs}` : "—"}
               />
             )}
           </div>
@@ -303,11 +304,11 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
             </span>
             <span className="tnum inline-flex items-center gap-1.5 text-muted-foreground">
               <InIcon className="size-3" />
-              累计 {bytes(node.total_rx)}
+              {t("累计")} {bytes(node.total_rx)}
             </span>
             <span className="tnum inline-flex items-center gap-1.5 text-muted-foreground">
               <OutIcon className="size-3" />
-              累计 {bytes(node.total_tx)}
+              {t("累计")} {bytes(node.total_tx)}
             </span>
           </div>
           <CardPing node={node} onOpen={onOpen} />
@@ -325,7 +326,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
         </div>
       ) : (
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          还没有接入。在管理后台安装并启动探针。
+          {t("还没有接入。在管理后台安装并启动探针。")}
         </p>
       )}
     </Card>
@@ -336,7 +337,7 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
   return (
     <section data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="relative mx-auto w-full max-w-[1320px] px-4 pt-2 pb-8 sm:px-6 sm:pb-10 lg:pt-4 lg:pb-12 [.tall-scene_&]:sm:pb-16 [.tall-scene_&]:lg:pb-20">
       <button type="button" onClick={onBack} className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground sm:mb-5 sm:min-h-0">
-        <BackIcon className="size-4" /> 全部节点
+        <BackIcon className="size-4" /> {t("全部节点")}
       </button>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-start gap-3">
@@ -354,7 +355,7 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
         {node.ipv6Ok && <Badge className="font-normal text-muted-foreground">IPv6</Badge>}
       </div>
       <p className="mt-3 text-sm text-muted-foreground">
-        {[osName(node.os), node.virt !== "none" ? node.virt : "", node.arch].filter(Boolean).join(" · ") || "等待首次上报"}
+        {[osName(node.os), node.virt !== "none" ? node.virt : "", node.arch].filter(Boolean).join(" · ") || t("等待首次上报")}
       </p>
       {node.tagsList.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">

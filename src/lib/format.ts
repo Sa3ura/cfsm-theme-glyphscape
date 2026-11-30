@@ -1,3 +1,5 @@
+import { t, tk } from "./i18n.ts"
+
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"]
 
 const unitOf = (n: number) => Math.min(Math.floor(Math.log(n) / Math.log(1024)), UNITS.length - 1)
@@ -68,7 +70,7 @@ export function uptime(seconds: number): string {
   const d = Math.floor(seconds / 86400)
   const h = Math.floor((seconds % 86400) / 3600)
   const m = Math.floor((seconds % 3600) / 60)
-  return d > 0 ? `${d} 天 ${h} 小时` : h > 0 ? `${h} 小时 ${m} 分` : `${m} 分`
+  return d > 0 ? t("{d} 天 {h} 小时", { d, h }) : h > 0 ? t("{h} 小时 {m} 分", { h, m }) : t("{m} 分", { m })
 }
 
 /** Whole days until a date, negative once it has passed. */
@@ -84,7 +86,8 @@ export function daysUntil(date?: string | null): number | null {
  * U+221E rather than the emoji, which arrives as a coloured tile from whatever
  * font the visitor has; this inherits the text colour and size.
  */
-export const FOREVER = "不限"
+/** A key: render it through `t(FOREVER)`. */
+export const FOREVER = tk("不限")
 
 const MONEY = new Map<string, Intl.NumberFormat>()
 
@@ -115,14 +118,15 @@ export function money(amount: number, currency: string): string {
 // Hub 1.3.0 and earlier store only these names; later hubs store any other
 // length as `<n>m`.
 const NAMED_CYCLES: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12, biennial: 24, triennial: 36 }
-const CYCLE_WORDS: Record<number, string> = { 1: "月付", 3: "季付", 6: "半年付", 12: "年付" }
+const CYCLE_WORDS: Record<number, string> = { 1: tk("月付"), 3: tk("季付"), 6: tk("半年付"), 12: tk("年付") }
 
 /** How a billing cycle reads: 月付, 5 年付, 18 个月付, 一次性. */
 export function cycle(billing: string): string {
-  if (billing === "once") return "一次性"
+  if (billing === "once") return t("一次性")
   const months = NAMED_CYCLES[billing] ?? Number(/^(\d+)m$/.exec(billing)?.[1])
   if (!months) return billing
-  return CYCLE_WORDS[months] ?? (months % 12 ? `${months} 个月付` : `${months / 12} 年付`)
+  const word = CYCLE_WORDS[months]
+  return word ? t(word) : months % 12 ? t("{n} 个月付", { n: months }) : t("{n} 年付", { n: months / 12 })
 }
 
 // Built once: a clock is printed for every tick and every hovered bucket, and an
@@ -174,7 +178,7 @@ export function windows(days: number): { hours: number; label: string }[] {
   const whole = Math.max(1, Math.floor(days)) * 24
   return [...WINDOWS.filter((h) => h * 1.25 <= whole), whole].map((hours) => ({
     hours,
-    label: hours < 24 ? `${hours} 小时` : hours === 8760 ? "1 年" : `${hours / 24} 天`,
+    label: hours < 24 ? t("{n} 小时", { n: hours }) : hours === 8760 ? t("1 年") : t("{n} 天", { n: hours / 24 }),
   }))
 }
 
@@ -184,10 +188,10 @@ const CFSM_LONG_WINDOWS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168] as const
 export function cfsmWindows(allowLong: boolean): { hours: number; label: string }[] {
   const list = allowLong ? CFSM_LONG_WINDOWS : CFSM_SHORT_WINDOWS
   return list.map((hours) => {
-    if (hours === 0.167) return { hours, label: "10 分钟" }
-    if (hours === 0.5) return { hours, label: "30 分钟" }
-    if (hours < 24) return { hours, label: `${hours} 小时` }
-    return { hours, label: `${hours / 24} 天` }
+    if (hours === 0.167) return { hours, label: t("{n} 分钟", { n: 10 }) }
+    if (hours === 0.5) return { hours, label: t("{n} 分钟", { n: 30 }) }
+    if (hours < 24) return { hours, label: t("{n} 小时", { n: hours }) }
+    return { hours, label: t("{n} 天", { n: hours / 24 }) }
   })
 }
 

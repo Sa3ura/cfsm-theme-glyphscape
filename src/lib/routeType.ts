@@ -1,3 +1,5 @@
+import { t, tk } from './i18n'
+
 export type RouteKey = 'ct' | 'cu' | 'cm'
 export type RouteField = 'route_ct' | 'route_cu' | 'route_cm'
 export type RouteTier = 'premium' | 'optimized' | 'standard' | 'default'
@@ -51,10 +53,23 @@ const ROUTE_DEFS: ReadonlyArray<{
   customKey: 'custom_ct_name' | 'custom_cu_name' | 'custom_cm_name'
   fallback: string
 }> = [
-  { key: 'ct', field: 'route_ct', customKey: 'custom_ct_name', fallback: '电信' },
-  { key: 'cu', field: 'route_cu', customKey: 'custom_cu_name', fallback: '联通' },
-  { key: 'cm', field: 'route_cm', customKey: 'custom_cm_name', fallback: '移动' },
+  { key: 'ct', field: 'route_ct', customKey: 'custom_ct_name', fallback: tk('电信') },
+  { key: 'cu', field: 'route_cu', customKey: 'custom_cu_name', fallback: tk('联通') },
+  { key: 'cm', field: 'route_cm', customKey: 'custom_cm_name', fallback: tk('移动') },
 ]
+
+/**
+ * The short form of a route for tight spots (the 2 × 2 latency grid): drops the
+ * `CN2` before GIA/GT and the `AS` before an AS number, so `CN2 GIA` reads `GIA`
+ * and `AS4837` reads `4837`. The tier colour still tells the class apart.
+ */
+export function shortRouteLabel(value: string): string {
+  const short = value
+    .replace(/\bCN2[\s-]*(?=GIA\b|GT\b)/gi, '')
+    .replace(/\bAS(?=\d{4,})/gi, '')
+    .trim()
+  return short || value
+}
 
 /** Extract non-empty three-network route badges using site custom carrier names with sane fallbacks. */
 export function extractServerRoutes(
@@ -75,7 +90,7 @@ export function extractServerRoutes(
       normalizeRouteLabel(labels?.[def.key]) ||
       normalizeRouteLabel(labels?.[def.customKey]) ||
       normalizeRouteLabel(server.sysConfig?.[def.customKey]) ||
-      def.fallback
+      t(def.fallback)
     routes.push({
       key: def.key,
       field: def.field,
