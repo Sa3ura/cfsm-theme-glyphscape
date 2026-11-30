@@ -33,7 +33,7 @@ export const RouteBadge = memo(function RouteBadge({
       data-tip={`${t("{carrier}线路", { carrier: route.label })} · ${route.value}`}
       className={cn(
         "inline-flex min-w-0 max-w-full items-center gap-1 rounded-[4px] border font-normal leading-none whitespace-nowrap",
-        compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]",
+        compact ? cn(short ? "px-1" : "px-1.5", "py-0.5 text-[10px]") : "px-2 py-0.5 text-[11px]",
         TIER_STYLES[route.tier],
         className,
       )}

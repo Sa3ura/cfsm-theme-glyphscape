@@ -387,8 +387,8 @@ function SparkPingChart({
           const hoveredVal = activeTs !== null ? model.paths[i]?.byTs.get(activeTs) : undefined
           const shownVal = activeTs !== null ? hoveredVal : line.latest
           return (
-            <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
-              <span className={cn("flex min-w-0 items-center text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? "gap-1" : "gap-1.5")}>
+            <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")}>
+              <span className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}>
                 {/* In the 2 × 2 grid the name itself takes the line colour, saving the dot's width. */}
                 {!grid && <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
                 <ProbeLabel line={line} grid={grid} color={grid ? color : undefined} />
@@ -856,9 +856,9 @@ function LatestValue({ line, value = line.latest, showLoss = true, tight = false
       {ms(value, tight)}
       {showLoss &&
         (line.loss === null ? (
-          <span className="ml-1 text-[10px] text-hot">{t("丢")}</span>
+          <span className={cn("text-[10px] text-hot", tight ? "ml-0.5" : "ml-1")}>{t("丢")}</span>
         ) : lossNum >= 1 ? (
-          <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
+          <span className={cn("text-[10px]", tight ? "ml-0.5" : "ml-1", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
         ) : null)}
     </>
   )
@@ -866,8 +866,9 @@ function LatestValue({ line, value = line.latest, showLoss = true, tight = false
 
 /**
  * Carrier name with its route badge. In a single column the name keeps a fixed
- * width and the badge sits beside it; in the 2 × 2 grid both may shrink, the badge
- * first, so a long route never pushes into the value or the neighbouring cell.
+ * width and the badge sits beside it. In the 2 × 2 grid (inside `GRID_LABEL_CLS`)
+ * the badge is shown whole or not at all: when the value and loss leave too little
+ * room it wraps onto the clipped second line, and the route stays in the tooltip.
  */
 function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
   line: ProbeLine
@@ -884,7 +885,7 @@ function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
       >
         {line.name}
       </span>
-      {line.route && <RouteBadge route={line.route} compact short={grid} className={grid ? "shrink-[3]" : undefined} />}
+      {line.route && <RouteBadge route={line.route} compact short={grid} className={grid ? "shrink-0" : undefined} />}
     </>
   )
 }
@@ -962,9 +963,9 @@ function ProbeCell({ line, hours, realtimeOnly = false }: { line: ProbeLine; hou
   const summary = probeSummary(line, hours, realtimeOnly)
   return (
     <div className="min-w-0 space-y-1 text-xs">
-      <div className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
+      <div className="flex min-h-[1.125rem] min-w-0 items-center gap-1">
         <span
-          className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
+          className={cn(GRID_LABEL_CLS, "text-muted-foreground transition-colors group-hover/ping:text-foreground")}
           data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
         >
           <ProbeLabel line={line} grid />
@@ -979,6 +980,11 @@ function ProbeCell({ line, hours, realtimeOnly = false }: { line: ProbeLine; hou
 }
 
 const GRID_CLS = "grid grid-cols-2 gap-x-4"
+/**
+ * Name + badge in a 2 × 2 cell: one 16 px line, wrapping hidden below it, so a
+ * badge that does not fit beside the name drops out whole instead of truncating.
+ */
+const GRID_LABEL_CLS = "flex h-4 min-w-0 flex-wrap content-start items-center gap-x-1 overflow-hidden"
 
 function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: number; grid: boolean }) {
   return (
@@ -990,8 +996,8 @@ function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: nu
         const routeSuffix = line.route ? ` (${line.route.value})` : ""
         const summary = `${line.name}${routeSuffix} · ${t("实时延迟（近 {n} 小时详细曲线请点击查看）", { n: hours })}${lossSuffix}\n${toneLegend()}`
         return (
-          <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5" data-tip={summary}>
-            <span className={cn("flex min-w-0 items-center text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? "gap-1" : "gap-1.5")}>
+          <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")} data-tip={summary}>
+            <span className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}>
               <ProbeLabel line={line} grid={grid} />
             </span>
             <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
