@@ -457,4 +457,35 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(alignedLiveBlocks.slots.slice(0, 16).every((v) => v === undefined)).toBe(true)
     expect(alignedLiveBlocks.slots.slice(16)).toEqual([45, 42, 49, 51])
   })
+
+  it('preserves route_ct/cu/cm on partial WS batchUpdate and maps routes onto nodes and probe lines', () => {
+    const withRoutes: Server = {
+      ...baseServer,
+      route_ct: 'CN2 GIA',
+      route_cu: '9929',
+      route_cm: 'CMIN2',
+    }
+    const merged = mergeServerMetrics(withRoutes, {
+      cpu: 42,
+      net_in_speed: 2048,
+      route_ct: undefined,
+      route_cu: null as unknown as string,
+      timestamp: Date.now(),
+    })
+    expect(merged.route_ct).toBe('CN2 GIA')
+    expect(merged.route_cu).toBe('9929')
+    expect(merged.route_cm).toBe('CMIN2')
+
+    const node = serverToNode(merged, { custom_ct_name: '电信', custom_cu_name: '联通', custom_cm_name: '移动' })
+    expect(node.routes.map((r) => [r.key, r.value, r.tier])).toEqual([
+      ['ct', 'CN2 GIA', 'premium'],
+      ['cu', '9929', 'premium'],
+      ['cm', 'CMIN2', 'premium'],
+    ])
+
+    const lines = buildNodeProbeLines(node, '')
+    expect(lines.find((l) => l.key === 'ct')?.route?.value).toBe('CN2 GIA')
+    expect(lines.find((l) => l.key === 'cu')?.route?.value).toBe('9929')
+    expect(lines.find((l) => l.key === 'bd')?.route).toBeUndefined()
+  })
 })

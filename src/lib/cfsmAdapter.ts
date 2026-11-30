@@ -8,6 +8,7 @@ import type {
   SysConfig
 } from '@/types/cfsm'
 import type { Node } from './api'
+import { extractServerRoutes } from './routeType'
 
 const MB = 1024 * 1024
 export const ONLINE_THRESHOLD_MS = 5 * 60 * 1000
@@ -264,6 +265,7 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
     cfsmServer: s,
     cfsmPing: s.ping,
     cfsmLoss: s.loss,
+    routes: extractServerRoutes(s, siteConfig),
     siteConfig,
     sysConfig: s.sysConfig as SysConfig | undefined
   }

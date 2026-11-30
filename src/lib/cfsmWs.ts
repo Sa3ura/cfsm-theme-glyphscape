@@ -133,6 +133,9 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
   if (!sampleData || typeof sampleData !== 'object') return existing
   const next: Server = { ...existing }
   for (const [key, value] of Object.entries(sampleData)) {
+    if ((key === 'route_ct' || key === 'route_cu' || key === 'route_cm') && (value === undefined || value === null)) {
+      continue
+    }
     if (value !== undefined) {
       ;(next as unknown as Record<string, unknown>)[key] = value
     }

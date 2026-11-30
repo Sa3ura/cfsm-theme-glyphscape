@@ -12,6 +12,7 @@ import type { SiteConfigEntry } from './cfsmApi'
 import { fetchAllServers, fetchServerDetail } from './cfsmApi'
 import { CfsmWsManager, mergeServerMetrics, preserveLiveLatencyWindow } from './cfsmWs'
 import { serverToNode } from './cfsmAdapter'
+import type { RouteEntry } from './routeType'
 
 export type Metrics = {
   uptime: number
@@ -84,6 +85,7 @@ export type Node = {
   cfsmServer: Server
   cfsmPing?: LatencyWindowPoint[]
   cfsmLoss?: LatencyWindowPoint[]
+  routes: RouteEntry[]
   siteConfig?: Partial<SiteConfig> | null
   sysConfig?: SysConfig
   hostname?: string

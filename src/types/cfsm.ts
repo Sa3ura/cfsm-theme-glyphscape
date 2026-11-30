@@ -31,6 +31,9 @@ export interface SysConfig {
   show_tf?: boolean
   show_three_net_details?: boolean
   long_history_points?: number
+  custom_ct_name?: string
+  custom_cu_name?: string
+  custom_cm_name?: string
 }
 
 export interface Server {
@@ -71,6 +74,9 @@ export interface Server {
   ping_node_2?: number | null | false
   ping_node_3?: number | null | false
   ping_node_4?: number | null | false
+  route_ct?: string
+  route_cu?: string
+  route_cm?: string
   loss_ct: number | null | false
   loss_cu: number | null | false
   loss_cm: number | null | false

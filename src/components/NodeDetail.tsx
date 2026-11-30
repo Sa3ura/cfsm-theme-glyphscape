@@ -11,6 +11,7 @@ import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
 import { mapHistoryToGlyphscape, type MappedHistory } from "@/lib/cfsmAdapter"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
+import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
@@ -409,6 +410,10 @@ export function NodeDetail({
   const billedIn = node.currency.toUpperCase()
   const used = monthUsage(node)
   const pingSettings = useContext(PingConfig)
+  const routeByProbeId = useMemo(() => {
+    const idMap: Record<"ct" | "cu" | "cm", number> = { ct: 1, cu: 2, cm: 3 }
+    return new Map(node.routes.map((r) => [idMap[r.key], r]))
+  }, [node.routes])
   const pingLines = useMemo(
     () => (pingSettings.show ? buildNodeProbeLines(node, pingSettings.probes) : []),
     [pingSettings.show, node, pingSettings.probes],
@@ -475,6 +480,10 @@ export function NodeDetail({
           <Fact
             label="网络可达"
             value={parts(node.ipv4Ok ? "IPv4 可达" : null, node.ipv6Ok ? "IPv6 可达" : null)}
+          />
+          <Fact
+            label="三网线路"
+            value={node.routes.length > 0 ? <RouteStrip routes={node.routes} className="justify-end" /> : null}
           />
         </Facts>
         <div className="min-w-0 space-y-6">
@@ -658,10 +667,13 @@ export function NodeDetail({
                       )}
                     </div>
 
-                    {(pingSeries.length > 1 || pingSeries.some((s) => s.loss > 0)) && (
+                    {(pingSeries.length > 1 ||
+                      pingSeries.some((s) => s.loss > 0) ||
+                      pingSeries.some((s) => routeByProbeId.has(s.id))) && (
                       <div className="flex flex-wrap items-center justify-center gap-1.5">
                         {pingSeries.map((s) => {
                           const shown = !hiddenProbes.includes(s.id)
+                          const route = routeByProbeId.get(s.id)
                           return (
                             <button
                               key={s.id}
@@ -676,6 +688,7 @@ export function NodeDetail({
                             >
                               <Swatch color={style(s.id).stroke} dash={denseProbes ? undefined : style(s.id).dash} />
                               {s.name}
+                              {route && <RouteBadge route={route} compact />}
                               {s.loss > 0 && (
                                 <span className="tnum opacity-60">
                                   丢 {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
