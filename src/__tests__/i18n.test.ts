@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { pingBlockHeight } from "@/components/CardPing"
+import { buildNodeProbeLines, pingBlockHeight } from "@/components/CardPing"
+import { serverToNode } from "@/lib/cfsmAdapter"
+import type { Server } from "@/types/cfsm"
 import { browserLang, resolveLang, setLang, t } from "@/lib/i18n"
-import { shortRouteLabel } from "@/lib/routeType"
+import { carrierName, shortRouteLabel } from "@/lib/routeType"
 import en from "@/locales/en"
 import zhTW from "@/locales/zh-TW"
 import { scan } from "./i18nScan"
@@ -41,6 +43,24 @@ describe("i18n", () => {
     expect(resolveLang("ja", "zh", [])).toBe("en")
     expect(browserLang(["zh-Hant-TW"])).toBe("zh-TW")
     expect(browserLang(["fr-CA"])).toBe("en")
+  })
+
+  it("shows the admin panel's seeded carrier names as CT / CU / CM outside Simplified Chinese", () => {
+    expect(carrierName("ct", "电信")).toBe("电信")
+    expect(carrierName("ct", "電信")).toBe("电信")
+    for (const lang of ["en", "zh-TW"] as const) {
+      setLang(lang)
+      expect([carrierName("ct", "电信"), carrierName("cu", "聯通"), carrierName("cm", "")]).toEqual(["CT", "CU", "CM"])
+      // A name the operator typed is theirs.
+      expect(carrierName("ct", "CN2 电信")).toBe("CN2 电信")
+    }
+    // A probe filter typed with the seeded names keeps matching under CT / CU / CM.
+    setLang("en")
+    const node = serverToNode(
+      { id: "a", ping_ct: 30, ping_cu: 40, ping_cm: 50, ping_bd: false, loss_ct: 0, loss_cu: 0, loss_cm: 0, loss_bd: false } as unknown as Server,
+      { custom_ct_name: "电信", custom_cu_name: "联通", custom_cm_name: "移动" },
+    )
+    expect(buildNodeProbeLines(node, "移动,电信").map((l) => l.name)).toEqual(["CM", "CT"])
   })
 
   it("fills placeholders and picks plural forms", () => {

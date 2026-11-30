@@ -51,12 +51,28 @@ const ROUTE_DEFS: ReadonlyArray<{
   key: RouteKey
   field: RouteField
   customKey: 'custom_ct_name' | 'custom_cu_name' | 'custom_cm_name'
-  fallback: string
 }> = [
-  { key: 'ct', field: 'route_ct', customKey: 'custom_ct_name', fallback: tk('电信') },
-  { key: 'cu', field: 'route_cu', customKey: 'custom_cu_name', fallback: tk('联通') },
-  { key: 'cm', field: 'route_cm', customKey: 'custom_cm_name', fallback: tk('移动') },
+  { key: 'ct', field: 'route_ct', customKey: 'custom_ct_name' },
+  { key: 'cu', field: 'route_cu', customKey: 'custom_cu_name' },
+  { key: 'cm', field: 'route_cm', customKey: 'custom_cm_name' },
 ]
+
+// The names the admin panel stores by default (upstream seeds custom_*_name with
+// 电信 / 联通 / 移动), in either script. A site still on these gets the UI
+// language's name for the carrier (CT / CU / CM outside Simplified Chinese);
+// a name the operator typed is shown as typed.
+const DEFAULT_CARRIER_NAMES: Record<RouteKey, { key: string; seeded: readonly string[] }> = {
+  ct: { key: tk('电信'), seeded: ['电信', '電信'] },
+  cu: { key: tk('联通'), seeded: ['联通', '聯通'] },
+  cm: { key: tk('移动'), seeded: ['移动', '移動'] },
+}
+
+/** A carrier's display name: the configured one, unless it is missing or still the seeded default. */
+export function carrierName(key: RouteKey, configured?: unknown): string {
+  const name = normalizeRouteLabel(configured)
+  const def = DEFAULT_CARRIER_NAMES[key]
+  return !name || def.seeded.includes(name) ? t(def.key) : name
+}
 
 /**
  * The short form of a route for tight spots (the 2 × 2 latency grid): drops the
@@ -86,11 +102,12 @@ export function extractServerRoutes(
   for (const def of ROUTE_DEFS) {
     const value = normalizeRouteLabel(server[def.field])
     if (!value) continue
-    const label =
+    const label = carrierName(
+      def.key,
       normalizeRouteLabel(labels?.[def.key]) ||
-      normalizeRouteLabel(labels?.[def.customKey]) ||
-      normalizeRouteLabel(server.sysConfig?.[def.customKey]) ||
-      t(def.fallback)
+        normalizeRouteLabel(labels?.[def.customKey]) ||
+        normalizeRouteLabel(server.sysConfig?.[def.customKey]),
+    )
     routes.push({
       key: def.key,
       field: def.field,

@@ -9,7 +9,7 @@ import type {
 } from '@/types/cfsm'
 import type { Node } from './api'
 import { t } from './i18n'
-import { extractServerRoutes } from './routeType'
+import { carrierName, extractServerRoutes } from './routeType'
 
 const MB = 1024 * 1024
 export const ONLINE_THRESHOLD_MS = 5 * 60 * 1000
@@ -190,9 +190,9 @@ export function orderCarriers<T extends { key: string }>(list: readonly T[], ord
 
 export function getCfsmCarriers(config?: Partial<SiteConfig> | null): CfsmCarrierMeta[] {
   return [
-    { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: config?.custom_ct_name || t('电信') },
-    { key: 'cu', id: 2, pingField: 'ping_cu', lossField: 'loss_cu', windowKey: 'cu', name: config?.custom_cu_name || t('联通') },
-    { key: 'cm', id: 3, pingField: 'ping_cm', lossField: 'loss_cm', windowKey: 'cm', name: config?.custom_cm_name || t('移动') },
+    { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: carrierName('ct', config?.custom_ct_name) },
+    { key: 'cu', id: 2, pingField: 'ping_cu', lossField: 'loss_cu', windowKey: 'cu', name: carrierName('cu', config?.custom_cu_name) },
+    { key: 'cm', id: 3, pingField: 'ping_cm', lossField: 'loss_cm', windowKey: 'cm', name: carrierName('cm', config?.custom_cm_name) },
     { key: 'bd', id: 4, pingField: 'ping_bd', lossField: 'loss_bd', windowKey: 'bd', name: config?.custom_bd_name || 'BGP' },
     { key: 'node_1', id: 5, pingField: 'ping_node_1', lossField: 'loss_node_1', windowKey: 'node_1', name: config?.node_1_name || t('节点 {n}', { n: 1 }) },
     { key: 'node_2', id: 6, pingField: 'ping_node_2', lossField: 'loss_node_2', windowKey: 'node_2', name: config?.node_2_name || t('节点 {n}', { n: 2 }) },

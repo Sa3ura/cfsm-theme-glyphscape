@@ -7,7 +7,7 @@ import { getCfsmCarriers, isProbeHiddenValue, orderCarriers } from "@/lib/cfsmAd
 import { rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
-import type { RouteEntry } from "@/lib/routeType"
+import { carrierName, type RouteEntry } from "@/lib/routeType"
 import { cn } from "@/lib/utils"
 
 export type PingStyle = "blocks" | "chart" | "compact"
@@ -91,6 +91,13 @@ export function presentCarrierKeys(nodes: readonly Node[]): string[] {
   return getCfsmCarriers().map((c) => c.key).filter((k) => seen.has(k))
 }
 
+/**
+ * A probe filter written with the admin panel's seeded name (`电信`) still finds
+ * that carrier once the UI shows it as `CT`.
+ */
+const seededMatch = (key: string, name: string, term: string) =>
+  (key === "ct" || key === "cu" || key === "cm") && carrierName(key, term) === name
+
 export function buildNodeProbeLines(node: Node, wanted: string, order = ""): ProbeLine[] {
   const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
   const server = node.cfsmServer
@@ -111,7 +118,7 @@ export function buildNodeProbeLines(node: Node, wanted: string, order = ""): Pro
   let selected = candidates
   if (names.length > 0) {
     const matched = names.flatMap((n) =>
-      candidates.filter((c) => c.name === n || c.name.includes(n) || c.key.toUpperCase() === n.toUpperCase()).slice(0, 1)
+      candidates.filter((c) => c.name === n || c.name.includes(n) || c.key.toUpperCase() === n.toUpperCase() || seededMatch(c.key, c.name, n)).slice(0, 1)
     )
     selected = matched.length ? orderCarriers([...new Set(matched)], order) : candidates.slice(0, 3)
   } else {

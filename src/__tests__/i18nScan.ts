@@ -12,6 +12,8 @@ const KEY_CALL = /\bt[k]?\(\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g
 const ALLOWED: Array<[file: string, pattern: RegExp]> = [
   ["lib/routeType.ts", /STANDARD_RE = /],
   ["lib/i18n.ts", /LANG_LABELS/],
+  // The admin panel's seeded carrier names, matched to swap in the localized ones.
+  ["lib/routeType.ts", /seeded: \[/],
   // Splitting what an operator typed on ASCII or full-width commas.
   ["components/CardPing.tsx", /\.split\(\/\[,，/],
   ["lib/cfsmAdapter.ts", /\.split\(\/\[,，/],
