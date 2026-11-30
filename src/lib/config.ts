@@ -1,5 +1,4 @@
 import type { GlyphscapeThemeOptions, SiteConfig } from '@/types/cfsm'
-import { parseProbeOrder } from './cfsmAdapter'
 import { saveThemeOptions } from './cfsmApi'
 
 export type Config = {
@@ -19,8 +18,6 @@ export type Config = {
   ping_style: 'blocks' | 'chart' | 'compact'
   /** `auto`: `info` when some node shows latency, `compact` when none does. */
   empty_ping_mode: 'auto' | 'compact' | 'info' | 'placeholder'
-  /** Comma-separated carrier keys (`ct,cu,cm,bd,node_1…`); empty keeps the backend order. */
-  ping_order: string
   ping_layout: 'rows' | 'grid'
   hero_peak: 'cpu' | 'mem' | 'net'
   pond: boolean
@@ -45,7 +42,6 @@ export const DEFAULTS: Config = {
   ping_probes: '',
   ping_style: 'blocks',
   empty_ping_mode: 'auto',
-  ping_order: '',
   ping_layout: 'rows',
   hero_peak: 'cpu',
   pond: true,
@@ -122,7 +118,6 @@ export function sanitizeConfig(raw: Record<string, unknown> | undefined | null):
     ping_probes: strOrDefault(src.ping_probes, DEFAULTS.ping_probes),
     ping_style: normalizePingStyle(src.ping_style),
     empty_ping_mode: normalizeEmptyPingMode(src.empty_ping_mode),
-    ping_order: parseProbeOrder(src.ping_order).join(','),
     ping_layout: normalizePingLayout(src.ping_layout),
     hero_peak: normalizeHeroPeak(src.hero_peak),
     pond: boolOrDefault(src.pond, DEFAULTS.pond),

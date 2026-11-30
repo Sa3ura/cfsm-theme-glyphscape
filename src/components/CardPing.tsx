@@ -3,7 +3,7 @@ import { createContext, memo, useContext, useId, useMemo, useState } from "react
 import { InIcon, OutIcon } from "@/components/icons"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { evenGrain, nodeThroughput, SPEED_GAP, type Node } from "@/lib/api"
-import { getCfsmCarriers, isProbeHiddenValue, orderCarriers } from "@/lib/cfsmAdapter"
+import { getCfsmCarriers, isProbeHiddenValue } from "@/lib/cfsmAdapter"
 import { rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
@@ -17,8 +17,6 @@ export type PingLayout = "rows" | "grid"
 export type PingSettings = {
   show: boolean
   probes: string
-  /** Visitor-chosen carrier order, comma-separated keys; empty keeps the backend order. */
-  order: string
   layout: PingLayout
   hours?: number
   style: PingStyle
@@ -30,7 +28,6 @@ export type PingSettings = {
 export const PingConfig = createContext<PingSettings>({
   show: true,
   probes: "",
-  order: "",
   layout: "rows",
   hours: 2,
   style: "blocks",
@@ -84,7 +81,7 @@ function probeCandidates(node: Node) {
   })
 }
 
-/** Every carrier key reported by at least one node, in backend order: what the settings panel can reorder. */
+/** Every carrier key reported by at least one node, in backend order. */
 export function presentCarrierKeys(nodes: readonly Node[]): string[] {
   const seen = new Set<string>()
   for (const n of nodes) for (const c of probeCandidates(n)) seen.add(c.key)
@@ -98,15 +95,14 @@ export function presentCarrierKeys(nodes: readonly Node[]): string[] {
 const seededMatch = (key: string, name: string, term: string) =>
   (key === "ct" || key === "cu" || key === "cm") && carrierName(key, term) === name
 
-export function buildNodeProbeLines(node: Node, wanted: string, order = ""): ProbeLine[] {
+export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
   const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
   const server = node.cfsmServer
   const rawPingWindow = Array.isArray(node.cfsmPing) ? node.cfsmPing : []
   const pingWindow = allowWindowBlocks ? rawPingWindow : []
   const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
 
-  // Ordered before the 4-line cap, so moving a carrier up can also bring it into view.
-  const candidates = orderCarriers(probeCandidates(node), order)
+  const candidates = probeCandidates(node)
 
   if (!candidates.length) return []
 
@@ -120,7 +116,7 @@ export function buildNodeProbeLines(node: Node, wanted: string, order = ""): Pro
     const matched = names.flatMap((n) =>
       candidates.filter((c) => c.name === n || c.name.includes(n) || c.key.toUpperCase() === n.toUpperCase() || seededMatch(c.key, c.name, n)).slice(0, 1)
     )
-    selected = matched.length ? orderCarriers([...new Set(matched)], order) : candidates.slice(0, 3)
+    selected = matched.length ? [...new Set(matched)] : candidates.slice(0, 3)
   } else {
     selected = candidates.slice(0, 4)
   }
@@ -197,12 +193,12 @@ export function usePingRanks(
   active: boolean,
   settings: PingSettings
 ): ReadonlyMap<string, number | null> {
-  const { show, probes, order } = settings
+  const { show, probes } = settings
   return useMemo(() => {
     const map = new Map<string, number | null>()
     if (!active || !show) return map
     for (const n of nodes) {
-      const lines = buildNodeProbeLines(n, probes, order)
+      const lines = buildNodeProbeLines(n, probes)
       if (!lines.length) continue
       const answered = lines.map((l) => l.latest).filter((v): v is number => typeof v === "number")
       const timeouts = lines.filter((l) => l.latest === null).length
@@ -214,7 +210,7 @@ export function usePingRanks(
       }
     }
     return map
-  }, [nodes, active, show, probes, order])
+  }, [nodes, active, show, probes])
 }
 
 const TONES = {
@@ -1017,7 +1013,7 @@ export type OpenNode = (id: string, tab?: "resources" | "latency") => void
  * Also displays configured `route_ct/cu/cm` route badges inline or as a compact strip.
  */
 export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
-  const { show, probes, order, layout, hours = 2, style, emptyMode, ghostLines = 3 } = useContext(PingConfig)
+  const { show, probes, layout, hours = 2, style, emptyMode, ghostLines = 3 } = useContext(PingConfig)
   if (!show) {
     if (!node.routes.length) return null
     return (
@@ -1026,7 +1022,7 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
       </div>
     )
   }
-  const lines = buildNodeProbeLines(node, probes, order)
+  const lines = buildNodeProbeLines(node, probes)
   if (!lines.length) {
     return <EmptyPingSlot node={node} mode={emptyMode} ghostLines={ghostLines} style={style} layout={layout} />
   }
@@ -1090,8 +1086,8 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
 })
 
 export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
-  const { show, probes, order } = useContext(PingConfig)
-  const lines = show ? buildNodeProbeLines(node, probes, order) : []
+  const { show, probes } = useContext(PingConfig)
+  const lines = show ? buildNodeProbeLines(node, probes) : []
   const clickable = !!onOpen && lines.length > 0
   const cellTip = lines.length
     ? `${lines
@@ -1177,8 +1173,8 @@ export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onCli
 }
 
 export function PingSummary({ node, onClick }: { node: Node; onClick?: () => void }) {
-  const { show, probes, order } = useContext(PingConfig)
-  const lines = useMemo(() => (show ? buildNodeProbeLines(node, probes, order) : []), [show, node, probes, order])
+  const { show, probes } = useContext(PingConfig)
+  const lines = useMemo(() => (show ? buildNodeProbeLines(node, probes) : []), [show, node, probes])
   if (!show || !lines.length) return null
   return <PingSummaryLines lines={lines} onClick={onClick} />
 }

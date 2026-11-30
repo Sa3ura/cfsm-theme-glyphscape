@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
-import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { SlidersHorizontal } from "lucide-react"
 import type { Config } from "@/lib/config"
 import { LANG_LABELS, LANGS, t, tk, type Lang } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -9,12 +9,9 @@ const BUTTON_CLS =
 
 /** Matches `settings-out` in index.css; the panel unmounts after it, or at once without motion. */
 const CLOSE_MS = 150
-const EASE_OUT = "cubic-bezier(0.16, 1, 0.3, 1)"
 
 const reducedMotion = () =>
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
-
-export type CarrierOption = { key: string; name: string }
 
 /** On/off switch whose thumb slides across; the whole row is its label. */
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (next: boolean) => void; label: string }) {
@@ -40,23 +37,31 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: (nex
 /**
  * Single choice from a few short options. The highlight is one element that slides
  * to the chosen option (equal-width columns, so its offset is index × 100 %).
+ * Inline controls share one minimum width so their left edges line up down the
+ * panel; `stack` puts the label above a full-width control, for four options.
  */
 function Segmented<T extends string>({
   label,
   value,
   items,
   onChange,
+  stack = false,
 }: {
   label: string
   value: T
   items: readonly (readonly [T, string])[]
   onChange: (value: T) => void
+  stack?: boolean
 }) {
   const index = Math.max(0, items.findIndex(([v]) => v === value))
   return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-muted-foreground">{label}</span>
-      <div role="radiogroup" aria-label={label} className="relative grid auto-cols-fr grid-flow-col rounded-md bg-secondary p-0.5">
+    <div className={stack ? "space-y-1.5" : "flex items-center justify-between gap-2"}>
+      <span className={cn("text-muted-foreground", stack ? "block" : "min-w-0 truncate")}>{label}</span>
+      <div
+        role="radiogroup"
+        aria-label={label}
+        className={cn("relative grid shrink-0 auto-cols-fr grid-flow-col rounded-md bg-secondary p-0.5", stack ? "w-full" : "min-w-42")}
+      >
         <span
           aria-hidden
           className="settings-thumb absolute top-0.5 bottom-0.5 left-0.5 rounded bg-card shadow-xs"
@@ -70,7 +75,7 @@ function Segmented<T extends string>({
             aria-checked={value === val}
             onClick={() => onChange(val)}
             className={cn(
-              "relative z-10 cursor-pointer rounded px-2 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              "relative z-10 cursor-pointer rounded px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               value === val ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -78,104 +83,6 @@ function Segmented<T extends string>({
           </button>
         ))}
       </div>
-    </div>
-  )
-}
-
-/**
- * The carriers in display order, moved with ↑ / ↓. Rows glide to their new place
- * (FLIP: measure before and after the reorder, then animate the difference away).
- */
-function CarrierOrder({
-  carriers,
-  order,
-  onChange,
-}: {
-  carriers: CarrierOption[]
-  order: string
-  onChange: (order: string) => void
-}) {
-  const wanted = order ? order.split(",") : []
-  const rank = (k: string) => {
-    const i = wanted.indexOf(k)
-    return i < 0 ? wanted.length : i
-  }
-  const list = [...carriers].sort((a, b) => rank(a.key) - rank(b.key))
-  const signature = list.map((c) => c.key).join(",")
-
-  const rows = useRef(new Map<string, HTMLLIElement>())
-  const tops = useRef(new Map<string, number>())
-  useLayoutEffect(() => {
-    const animate = !reducedMotion()
-    for (const [key, el] of rows.current) {
-      const top = el.offsetTop
-      const before = tops.current.get(key)
-      if (animate && before !== undefined && before !== top && typeof el.animate === "function") {
-        el.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], {
-          duration: 280,
-          easing: EASE_OUT,
-        })
-      }
-      tops.current.set(key, top)
-    }
-  }, [signature])
-
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= list.length) return
-    const keys = list.map((c) => c.key)
-    ;[keys[from], keys[to]] = [keys[to], keys[from]]
-    onChange(keys.join(","))
-  }
-
-  if (carriers.length < 2) return null
-
-  return (
-    <div>
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-muted-foreground">{t("线路顺序")}</span>
-        <button
-          type="button"
-          disabled={!order}
-          onClick={() => onChange("")}
-          className="cursor-pointer text-[11px] text-muted-foreground transition-opacity hover:text-foreground disabled:pointer-events-none disabled:opacity-0"
-        >
-          {t("恢复默认")}
-        </button>
-      </div>
-      <ol className="relative space-y-1 rounded-md bg-secondary/60 p-1">
-        {list.map((c, i) => (
-          <li
-            key={c.key}
-            ref={(el) => {
-              if (el) rows.current.set(c.key, el)
-              else rows.current.delete(c.key)
-            }}
-            className="flex items-center gap-2 rounded bg-card px-2 py-1 shadow-xs"
-          >
-            <span className="tnum w-3 text-[10px] text-muted-foreground/70">{i + 1}</span>
-            <span className="min-w-0 flex-1 truncate text-[11px]">{c.name}</span>
-            <span className="flex shrink-0 items-center gap-0.5">
-              {(
-                [
-                  [-1, ChevronUp, t("{name} 上移", { name: c.name })],
-                  [1, ChevronDown, t("{name} 下移", { name: c.name })],
-                ] as const
-              ).map(([step, Icon, label]) => (
-                <button
-                  key={step}
-                  type="button"
-                  aria-label={label}
-                  disabled={i + step < 0 || i + step >= list.length}
-                  onClick={() => move(i, i + step)}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-[color,background-color,transform] outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-90 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
-                >
-                  <Icon className="size-3.5" />
-                </button>
-              ))}
-            </span>
-          </li>
-        ))}
-      </ol>
     </div>
   )
 }
@@ -189,9 +96,19 @@ function Item({ i, children }: { i: number; children: ReactNode }) {
   )
 }
 
+/** The title over a group of related rows, ruled off from the group above. */
+function Heading({ i, children }: { i: number; children: ReactNode }) {
+  return (
+    <Item i={i}>
+      <h3 className="mt-1 border-t pt-3 text-[10px] font-medium tracking-wider text-muted-foreground/70">{children}</h3>
+    </Item>
+  )
+}
+
+type SwitchKey = { [K in keyof Config]: Config[K] extends boolean ? K : never }[keyof Config]
+
 export function SettingsMenu({
   config,
-  carriers,
   authorized,
   onUpdate,
   onSaveServer,
@@ -200,7 +117,6 @@ export function SettingsMenu({
   onLang,
 }: {
   config: Config
-  carriers: CarrierOption[]
   authorized: boolean
   onUpdate: (patch: Partial<Config>) => void
   onSaveServer: () => Promise<{ ok: boolean; message: string }>
@@ -257,6 +173,12 @@ export function SettingsMenu({
   }
 
   let row = 0
+  const switches = (list: readonly (readonly [SwitchKey, string])[]) =>
+    list.map(([key, label]) => (
+      <Item key={key} i={row++}>
+        <Switch checked={config[key]} label={t(label)} onChange={(next) => onUpdate({ [key]: next })} />
+      </Item>
+    ))
 
   return (
     <div ref={boxRef} className="relative">
@@ -302,75 +224,24 @@ export function SettingsMenu({
 
           <div className="space-y-2.5 text-xs">
             <Item i={row++}>
-              <div className="pb-1">
-                <Segmented
-                  label={t("界面语言")}
-                  value={lang ?? "site"}
-                  items={[["site", t("跟随站点")], ...LANGS.map((code) => [code, LANG_LABELS[code]] as const)]}
-                  onChange={(val) => onLang(val === "site" ? null : val)}
-                />
-              </div>
-            </Item>
-
-            {(
-              [
-                ["show_summary", tk("显示页首总览")],
-                ["show_globe", tk("显示点阵地球仪")],
-                ["show_groups", tk("显示节点分组")],
-                ["show_toolbar", tk("显示搜索与排序")],
-                ["show_ping", tk("显示三网延迟")],
-                ["show_price", tk("显示节点价格与剩余")],
-                ["show_cost", tk("显示总览月均支出")],
-                ["pond_feed", tk("池塘点击撒鱼食")],
-              ] as const
-            ).map(([key, label]) => (
-              <Item key={key} i={row++}>
-                <Switch checked={config[key]} label={t(label)} onChange={(next) => onUpdate({ [key]: next })} />
-              </Item>
-            ))}
-
-            <Item i={row++}>
-              <div className="pt-1">
-                <Segmented
-                  label={t("默认场景")}
-                  value={sceneSetting}
-                  items={[["pond", t("锦鲤")], ["wraith", t("幽灵")], ["off", t("关闭")]]}
-                  onChange={(val) => onUpdate(val === "off" ? { pond: false } : { pond: true, scene: val })}
-                />
-              </div>
-            </Item>
-
-            <Item i={row++}>
               <Segmented
-                label={t("延迟样式")}
-                value={config.ping_style}
-                items={[["blocks", t("色块")], ["chart", t("曲线")], ["compact", t("数值")]]}
-                onChange={(val) => onUpdate({ ping_style: val })}
+                stack
+                label={t("界面语言")}
+                value={lang ?? "site"}
+                items={[["site", t("跟随站点")], ...LANGS.map((code) => [code, LANG_LABELS[code]] as const)]}
+                onChange={(val) => onLang(val === "site" ? null : val)}
               />
             </Item>
 
-            <Item i={row++}>
-              <Segmented
-                label={t("延迟排列")}
-                value={config.ping_layout}
-                items={[["rows", t("单列")], ["grid", t("双列")]]}
-                onChange={(val) => onUpdate({ ping_layout: val })}
-              />
-            </Item>
-
-            <Item i={row++}>
-              <CarrierOrder carriers={carriers} order={config.ping_order} onChange={(val) => onUpdate({ ping_order: val })} />
-            </Item>
-
-            <Item i={row++}>
-              <Segmented
-                label={t("无三网卡片")}
-                value={config.empty_ping_mode}
-                items={[["auto", t("自动")], ["compact", t("紧凑")], ["info", t("补位")], ["placeholder", t("占位")]]}
-                onChange={(val) => onUpdate({ empty_ping_mode: val })}
-              />
-            </Item>
-
+            <Heading i={row++}>{t("页面")}</Heading>
+            {switches([
+              ["show_summary", tk("显示页首总览")],
+              ["show_globe", tk("显示点阵地球仪")],
+              ["show_groups", tk("显示节点分组")],
+              ["show_toolbar", tk("显示搜索与排序")],
+              ["show_price", tk("显示节点价格与剩余")],
+              ["show_cost", tk("显示总览月均支出")],
+            ])}
             <Item i={row++}>
               <Segmented
                 label={t("总览最高")}
@@ -379,7 +250,6 @@ export function SettingsMenu({
                 onChange={(val) => onUpdate({ hero_peak: val })}
               />
             </Item>
-
             <Item i={row++}>
               <Segmented
                 label={t("主要货币")}
@@ -389,6 +259,43 @@ export function SettingsMenu({
               />
             </Item>
 
+            <Heading i={row++}>{t("三网延迟")}</Heading>
+            {switches([["show_ping", tk("显示三网延迟")]])}
+            <Item i={row++}>
+              <Segmented
+                label={t("延迟样式")}
+                value={config.ping_style}
+                items={[["blocks", t("色块")], ["chart", t("曲线")], ["compact", t("数值")]]}
+                onChange={(val) => onUpdate({ ping_style: val })}
+              />
+            </Item>
+            <Item i={row++}>
+              <Segmented
+                label={t("延迟排列")}
+                value={config.ping_layout}
+                items={[["rows", t("单列")], ["grid", t("双列")]]}
+                onChange={(val) => onUpdate({ ping_layout: val })}
+              />
+            </Item>
+            <Item i={row++}>
+              <Segmented
+                stack
+                label={t("无三网卡片")}
+                value={config.empty_ping_mode}
+                items={[["auto", t("自动")], ["compact", t("紧凑")], ["info", t("补位")], ["placeholder", t("占位")]]}
+                onChange={(val) => onUpdate({ empty_ping_mode: val })}
+              />
+            </Item>
+
+            <Heading i={row++}>{t("场景")}</Heading>
+            <Item i={row++}>
+              <Segmented
+                label={t("默认场景")}
+                value={sceneSetting}
+                items={[["pond", t("锦鲤")], ["wraith", t("幽灵")], ["off", t("关闭")]]}
+                onChange={(val) => onUpdate(val === "off" ? { pond: false } : { pond: true, scene: val })}
+              />
+            </Item>
             <Item i={row++}>
               <Segmented
                 label={t("锦鲤数量")}
@@ -397,6 +304,7 @@ export function SettingsMenu({
                 onChange={(val) => onUpdate({ pond_fish: val })}
               />
             </Item>
+            {switches([["pond_feed", tk("池塘点击撒鱼食")]])}
           </div>
 
           {authorized && (
