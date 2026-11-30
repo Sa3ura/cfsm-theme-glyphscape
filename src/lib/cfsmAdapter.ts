@@ -160,6 +160,33 @@ export interface CfsmCarrierMeta {
   name: string
 }
 
+export const PROBE_KEYS: readonly CfsmCarrierMeta['key'][] = ['ct', 'cu', 'cm', 'bd', 'node_1', 'node_2', 'node_3', 'node_4']
+
+/** Parses a comma-separated carrier order (`"cm,ct"`), dropping unknown and repeated keys. */
+export function parseProbeOrder(raw: unknown): CfsmCarrierMeta['key'][] {
+  if (typeof raw !== 'string') return []
+  const seen = new Set<CfsmCarrierMeta['key']>()
+  for (const part of raw.split(',')) {
+    const key = part.trim() as CfsmCarrierMeta['key']
+    if (PROBE_KEYS.includes(key)) seen.add(key)
+  }
+  return [...seen]
+}
+
+/**
+ * Puts carriers in the visitor's chosen order. Carriers the order leaves out keep
+ * their default relative order after the listed ones (Array#sort is stable).
+ */
+export function orderCarriers<T extends { key: string }>(list: readonly T[], order: string): T[] {
+  const keys: string[] = parseProbeOrder(order)
+  if (!keys.length) return [...list]
+  const rank = (k: string) => {
+    const i = keys.indexOf(k)
+    return i < 0 ? keys.length : i
+  }
+  return [...list].sort((a, b) => rank(a.key) - rank(b.key))
+}
+
 export function getCfsmCarriers(config?: Partial<SiteConfig> | null): CfsmCarrierMeta[] {
   return [
     { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: config?.custom_ct_name || '电信' },

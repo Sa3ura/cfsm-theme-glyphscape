@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useMemo, useState } from "react"
 
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import type { Node } from "@/lib/api"
-import { getCfsmCarriers, isProbeHiddenValue } from "@/lib/cfsmAdapter"
+import { getCfsmCarriers, isProbeHiddenValue, orderCarriers } from "@/lib/cfsmAdapter"
 import { bytes, cpuName, pair } from "@/lib/format"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
 import type { RouteEntry } from "@/lib/routeType"
@@ -10,9 +10,14 @@ import { cn } from "@/lib/utils"
 
 export type PingStyle = "blocks" | "chart" | "compact"
 export type EmptyPingMode = "compact" | "info" | "placeholder"
+/** `rows`: one carrier per line (1 × 4). `grid`: two carriers per line (2 × 2). */
+export type PingLayout = "rows" | "grid"
 export type PingSettings = {
   show: boolean
   probes: string
+  /** Visitor-chosen carrier order, comma-separated keys; empty keeps the backend order. */
+  order: string
+  layout: PingLayout
   hours?: number
   style: PingStyle
   emptyMode: EmptyPingMode
@@ -20,6 +25,8 @@ export type PingSettings = {
 export const PingConfig = createContext<PingSettings>({
   show: true,
   probes: "",
+  order: "",
+  layout: "rows",
   hours: 2,
   style: "blocks",
   emptyMode: "compact",
@@ -56,15 +63,12 @@ const toMetricNumber = (v: unknown): number | null | undefined => {
   return Number.isFinite(n) ? Math.max(0, n) : undefined
 }
 
-export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
+/** The carriers a node actually reports (live ping/loss or a visible window point), in backend order. */
+function probeCandidates(node: Node) {
   const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
-  const carriers = getCfsmCarriers(node.siteConfig)
   const server = node.cfsmServer
-  const rawPingWindow = Array.isArray(node.cfsmPing) ? node.cfsmPing : []
-  const pingWindow = allowWindowBlocks ? rawPingWindow : []
-  const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
-
-  const candidates = carriers.filter((c) => {
+  const pingWindow = allowWindowBlocks && Array.isArray(node.cfsmPing) ? node.cfsmPing : []
+  return getCfsmCarriers(node.siteConfig).filter((c) => {
     const livePing = server[c.pingField] as number | null | false | undefined
     const liveLoss = server[c.lossField] as number | null | false | undefined
     const winHas =
@@ -73,6 +77,24 @@ export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
       pingWindow.some((pt) => !isProbeHiddenValue(pt[c.windowKey!]))
     return !isProbeHiddenValue(livePing) || !isProbeHiddenValue(liveLoss) || winHas
   })
+}
+
+/** Every carrier key reported by at least one node, in backend order: what the settings panel can reorder. */
+export function presentCarrierKeys(nodes: readonly Node[]): string[] {
+  const seen = new Set<string>()
+  for (const n of nodes) for (const c of probeCandidates(n)) seen.add(c.key)
+  return getCfsmCarriers().map((c) => c.key).filter((k) => seen.has(k))
+}
+
+export function buildNodeProbeLines(node: Node, wanted: string, order = ""): ProbeLine[] {
+  const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
+  const server = node.cfsmServer
+  const rawPingWindow = Array.isArray(node.cfsmPing) ? node.cfsmPing : []
+  const pingWindow = allowWindowBlocks ? rawPingWindow : []
+  const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
+
+  // Ordered before the 4-line cap, so moving a carrier up can also bring it into view.
+  const candidates = orderCarriers(probeCandidates(node), order)
 
   if (!candidates.length) return []
 
@@ -86,7 +108,7 @@ export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
     const matched = names.flatMap((n) =>
       candidates.filter((c) => c.name === n || c.name.includes(n) || c.key.toUpperCase() === n.toUpperCase()).slice(0, 1)
     )
-    selected = matched.length ? [...new Set(matched)] : candidates.slice(0, 3)
+    selected = matched.length ? orderCarriers([...new Set(matched)], order) : candidates.slice(0, 3)
   } else {
     selected = candidates.slice(0, 4)
   }
@@ -163,12 +185,12 @@ export function usePingRanks(
   active: boolean,
   settings: PingSettings
 ): ReadonlyMap<string, number | null> {
-  const { show, probes } = settings
+  const { show, probes, order } = settings
   return useMemo(() => {
     const map = new Map<string, number | null>()
     if (!active || !show) return map
     for (const n of nodes) {
-      const lines = buildNodeProbeLines(n, probes)
+      const lines = buildNodeProbeLines(n, probes, order)
       if (!lines.length) continue
       const answered = lines.map((l) => l.latest).filter((v): v is number => typeof v === "number")
       const timeouts = lines.filter((l) => l.latest === null).length
@@ -180,7 +202,7 @@ export function usePingRanks(
       }
     }
     return map
-  }, [nodes, active, show, probes])
+  }, [nodes, active, show, probes, order])
 }
 
 const TONES = {
@@ -237,10 +259,12 @@ function SparkPingChart({
   lines,
   hours,
   realtimeOnly,
+  grid,
 }: {
   lines: ProbeLine[]
   hours: number
   realtimeOnly: boolean
+  grid: boolean
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
 
@@ -349,28 +373,20 @@ function SparkPingChart({
 
   return (
     <div>
-      <div className="space-y-1 text-xs">
+      <div className={cn("text-xs", grid ? cn(GRID_CLS, "gap-y-1") : "space-y-1")}>
         {lines.map((line, i) => {
           const color = CHART_COLORS[i % CHART_COLORS.length]
           const hoveredVal = activeTs !== null ? model.paths[i]?.byTs.get(activeTs) : undefined
           const shownVal = activeTs !== null ? hoveredVal : line.latest
-          const lossNum = typeof line.loss === "number" ? line.loss : 0
           return (
             <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground">
+              <span className={cn("flex min-w-0 items-center text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? "gap-1" : "gap-1.5")}>
                 <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />
-                <span className={cn("truncate", line.route && "shrink-0 max-w-[4.5rem]")}>{line.name}</span>
-                {line.route && <RouteBadge route={line.route} compact />}
+                <ProbeLabel line={line} grid={grid} />
               </span>
               <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
               <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(shownVal))}>
-                {ms(shownVal)}
-                {activeTs === null &&
-                  (line.loss === null ? (
-                    <span className="ml-1 text-[10px] text-hot">丢</span>
-                  ) : lossNum >= 1 ? (
-                    <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
-                  ) : null)}
+                <LatestValue line={line} value={shownVal} showLoss={activeTs === null} />
               </span>
             </div>
           )
@@ -593,6 +609,66 @@ export function alignProbeLineForBlocks(line: ProbeLine, lastSeenSec: number): P
   }
 }
 
+/** Latest reading plus a loss marker (`丢` for a loss timeout, `n%` from 1 %). */
+function LatestValue({ line, value = line.latest, showLoss = true }: { line: ProbeLine; value?: number | null; showLoss?: boolean }) {
+  const lossNum = typeof line.loss === "number" ? line.loss : 0
+  return (
+    <>
+      {ms(value)}
+      {showLoss &&
+        (line.loss === null ? (
+          <span className="ml-1 text-[10px] text-hot">丢</span>
+        ) : lossNum >= 1 ? (
+          <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
+        ) : null)}
+    </>
+  )
+}
+
+/**
+ * Carrier name with its route badge. In a single column the name keeps a fixed
+ * width and the badge sits beside it; in the 2 × 2 grid both may shrink, the badge
+ * first, so a long route never pushes into the value or the neighbouring cell.
+ */
+function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]" }: { line: ProbeLine; grid: boolean; rowsNameMax?: string }) {
+  return (
+    <>
+      <span className={cn("truncate", line.route && (grid ? "min-w-[1.5rem]" : cn("shrink-0", rowsNameMax)))}>{line.name}</span>
+      {line.route && <RouteBadge route={line.route} compact className={grid ? "shrink-[3]" : undefined} />}
+    </>
+  )
+}
+
+function probeSummary(line: ProbeLine, hours: number, realtimeOnly: boolean) {
+  const lossNum = typeof line.loss === "number" ? line.loss : 0
+  const lossSuffix =
+    line.loss === null ? " · 丢包 超时" : lossNum > 0 ? ` · 丢包 ${lossNum.toFixed(1)} %` : ""
+  const windowLabel = realtimeOnly
+    ? `实时采样窗口（后台开启三网详情可看近 ${hours} 小时历史）`
+    : `近 ${hours} 小时窗口`
+  return `${windowLabel} · 常态 ${line.typical === null ? "—" : ms(line.typical)}${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
+}
+
+function ProbeBlocks({ line, realtimeOnly, className }: { line: ProbeLine; realtimeOnly: boolean; className?: string }) {
+  return (
+    <span
+      className={cn("-mr-px flex min-w-0", className)}
+      role="img"
+      aria-label={`${line.name} 延迟色块，绿顺畅、黄偏高、红较慢或超时`}
+    >
+      {line.slots.map((v, i) => (
+        <span
+          key={i}
+          className="h-full min-w-0 flex-1 pr-px"
+          data-tip={`${v === undefined ? "未采样" : hhmm(line.slotTimes[i], realtimeOnly)} · ${v === undefined ? "无数据" : ms(v)}`}
+        >
+          <span className={cn("block h-full w-full rounded-[1px]", shade(v, line.typical))} />
+        </span>
+      ))}
+    </span>
+  )
+}
+
 function ProbeRow({
   line,
   hours,
@@ -604,13 +680,7 @@ function ProbeRow({
   realtimeOnly?: boolean
   wideLabel?: boolean
 }) {
-  const lossNum = typeof line.loss === "number" ? line.loss : 0
-  const lossSuffix =
-    line.loss === null ? " · 丢包 超时" : lossNum > 0 ? ` · 丢包 ${lossNum.toFixed(1)} %` : ""
-  const windowLabel = realtimeOnly
-    ? `实时采样窗口（后台开启三网详情可看近 ${hours} 小时历史）`
-    : `近 ${hours} 小时窗口`
-  const summary = `${windowLabel} · 常态 ${line.typical === null ? "—" : ms(line.typical)}${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
+  const summary = probeSummary(line, hours, realtimeOnly)
 
   return (
     <div
@@ -623,39 +693,42 @@ function ProbeRow({
         className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
         data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
       >
-        <span className={cn("truncate", line.route && "shrink-0 max-w-[3.25rem]")}>{line.name}</span>
-        {line.route && <RouteBadge route={line.route} compact />}
+        <ProbeLabel line={line} grid={false} rowsNameMax="max-w-[3.25rem]" />
       </span>
-      <span
-        className="-mr-px flex h-2.5 min-w-0"
-        role="img"
-        aria-label={`${line.name} 延迟色块，绿顺畅、黄偏高、红较慢或超时`}
-      >
-        {line.slots.map((v, i) => (
-          <span
-            key={i}
-            className="h-full min-w-0 flex-1 pr-px"
-            data-tip={`${v === undefined ? "未采样" : hhmm(line.slotTimes[i], realtimeOnly)} · ${v === undefined ? "无数据" : ms(v)}`}
-          >
-            <span className={cn("block h-full w-full rounded-[1px]", shade(v, line.typical))} />
-          </span>
-        ))}
-      </span>
+      <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2.5" />
       <span className={cn("tnum text-right whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
-        {ms(line.latest)}
-        {line.loss === null ? (
-          <span className="ml-1 text-[10px] text-hot">丢</span>
-        ) : lossNum >= 1 ? (
-          <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
-        ) : null}
+        <LatestValue line={line} />
       </span>
     </div>
   )
 }
 
-function CompactPingGrid({ lines, hours }: { lines: ProbeLine[]; hours: number }) {
+/** One carrier in the 2 × 2 grid: name and value on a line, the 20 blocks under them. */
+function ProbeCell({ line, hours, realtimeOnly = false }: { line: ProbeLine; hours: number; realtimeOnly?: boolean }) {
+  const summary = probeSummary(line, hours, realtimeOnly)
   return (
-    <div className="space-y-1.5 text-xs">
+    <div className="min-w-0 space-y-1 text-xs">
+      <div className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
+        <span
+          className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
+          data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
+        >
+          <ProbeLabel line={line} grid />
+        </span>
+        <span className={cn("tnum ml-auto shrink-0 whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
+          <LatestValue line={line} />
+        </span>
+      </div>
+      <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2" />
+    </div>
+  )
+}
+
+const GRID_CLS = "grid grid-cols-2 gap-x-4"
+
+function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: number; grid: boolean }) {
+  return (
+    <div className={cn("text-xs", grid ? cn(GRID_CLS, "gap-y-1.5") : "space-y-1.5")}>
       {lines.map((line) => {
         const lossNum = typeof line.loss === "number" ? line.loss : 0
         const lossSuffix =
@@ -664,18 +737,12 @@ function CompactPingGrid({ lines, hours }: { lines: ProbeLine[]; hours: number }
         const summary = `${line.name}${routeSuffix} · 实时延迟（近 ${hours} 小时详细曲线请点击查看）${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
         return (
           <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5" data-tip={summary}>
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground">
-              <span className={cn("truncate", line.route && "shrink-0 max-w-[4.5rem]")}>{line.name}</span>
-              {line.route && <RouteBadge route={line.route} compact />}
+            <span className={cn("flex min-w-0 items-center text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? "gap-1" : "gap-1.5")}>
+              <ProbeLabel line={line} grid={grid} />
             </span>
             <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
             <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(line.latest))}>
-              {ms(line.latest)}
-              {line.loss === null ? (
-                <span className="ml-1 text-[10px] text-hot">丢</span>
-              ) : lossNum >= 1 ? (
-                <span className={cn("ml-1 text-[10px]", lossTone(lossNum))}>{Math.round(lossNum)}%</span>
-              ) : null}
+              <LatestValue line={line} />
             </span>
           </div>
         )
@@ -692,7 +759,7 @@ export type OpenNode = (id: string, tab?: "resources" | "latency") => void
  * Also displays configured `route_ct/cu/cm` route badges inline or as a compact strip.
  */
 export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
-  const { show, probes, hours = 2, style, emptyMode } = useContext(PingConfig)
+  const { show, probes, order, layout, hours = 2, style, emptyMode } = useContext(PingConfig)
   if (!show) {
     if (!node.routes.length) return null
     return (
@@ -701,7 +768,7 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
       </div>
     )
   }
-  const lines = buildNodeProbeLines(node, probes)
+  const lines = buildNodeProbeLines(node, probes, order)
   if (!lines.length) {
     if (node.routes.length > 0) {
       if (emptyMode === "info") {
@@ -722,6 +789,8 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
   }
   const clickable = !!onOpen
   const realtimeOnly = node.sysConfig?.show_three_net_details === false
+  // A single carrier has nothing to pair with, so it keeps the full-width row.
+  const grid = layout === "grid" && lines.length > 1
   const hasInlineRoutes = lines.some((l) => Boolean(l.route))
   const shownKeys = new Set(lines.map((l) => l.key))
   const extraRoutes = node.routes.filter((r) => !shownKeys.has(r.key))
@@ -746,9 +815,20 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
         )}
       >
         {style === "chart" ? (
-          <SparkPingChart lines={lines} hours={hours} realtimeOnly={realtimeOnly} />
+          <SparkPingChart lines={lines} hours={hours} realtimeOnly={realtimeOnly} grid={grid} />
         ) : style === "compact" ? (
-          <CompactPingGrid lines={lines} hours={hours} />
+          <CompactPingGrid lines={lines} hours={hours} grid={grid} />
+        ) : grid ? (
+          <div className={cn(GRID_CLS, "gap-y-2")}>
+            {lines.map((l) => (
+              <ProbeCell
+                key={l.key}
+                line={alignProbeLineForBlocks(l, node.last_seen)}
+                hours={hours}
+                realtimeOnly={realtimeOnly}
+              />
+            ))}
+          </div>
         ) : (
           lines.map((l) => (
             <ProbeRow
@@ -767,8 +847,8 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
 })
 
 export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
-  const { show, probes } = useContext(PingConfig)
-  const lines = show ? buildNodeProbeLines(node, probes) : []
+  const { show, probes, order } = useContext(PingConfig)
+  const lines = show ? buildNodeProbeLines(node, probes, order) : []
   const clickable = !!onOpen && lines.length > 0
   const cellTip = lines.length
     ? `${lines
@@ -854,8 +934,8 @@ export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onCli
 }
 
 export function PingSummary({ node, onClick }: { node: Node; onClick?: () => void }) {
-  const { show, probes } = useContext(PingConfig)
-  const lines = useMemo(() => (show ? buildNodeProbeLines(node, probes) : []), [show, node, probes])
+  const { show, probes, order } = useContext(PingConfig)
+  const lines = useMemo(() => (show ? buildNodeProbeLines(node, probes, order) : []), [show, node, probes, order])
   if (!show || !lines.length) return null
   return <PingSummaryLines lines={lines} onClick={onClick} />
 }

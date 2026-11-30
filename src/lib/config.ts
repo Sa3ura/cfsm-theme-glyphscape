@@ -1,4 +1,5 @@
 import type { GlyphscapeThemeOptions, SiteConfig } from '@/types/cfsm'
+import { parseProbeOrder } from './cfsmAdapter'
 import { saveThemeOptions } from './cfsmApi'
 
 export type Config = {
@@ -17,6 +18,9 @@ export type Config = {
   ping_probes: string
   ping_style: 'blocks' | 'chart' | 'compact'
   empty_ping_mode: 'compact' | 'info' | 'placeholder'
+  /** Comma-separated carrier keys (`ct,cu,cm,bd,node_1…`); empty keeps the backend order. */
+  ping_order: string
+  ping_layout: 'rows' | 'grid'
   hero_peak: 'cpu' | 'mem' | 'net'
   pond: boolean
   scene: 'pond' | 'wraith'
@@ -40,6 +44,8 @@ export const DEFAULTS: Config = {
   ping_probes: '',
   ping_style: 'blocks',
   empty_ping_mode: 'compact',
+  ping_order: '',
+  ping_layout: 'rows',
   hero_peak: 'cpu',
   pond: true,
   scene: 'pond',
@@ -79,6 +85,11 @@ function normalizeEmptyPingMode(v: unknown): Config['empty_ping_mode'] {
   return DEFAULTS.empty_ping_mode
 }
 
+function normalizePingLayout(v: unknown): Config['ping_layout'] {
+  if (v === 'rows' || v === 'grid') return v
+  return DEFAULTS.ping_layout
+}
+
 function normalizeHeroPeak(v: unknown): Config['hero_peak'] {
   if (v === 'cpu' || v === 'mem' || v === 'net') return v
   return DEFAULTS.hero_peak
@@ -110,6 +121,8 @@ export function sanitizeConfig(raw: Record<string, unknown> | undefined | null):
     ping_probes: strOrDefault(src.ping_probes, DEFAULTS.ping_probes),
     ping_style: normalizePingStyle(src.ping_style),
     empty_ping_mode: normalizeEmptyPingMode(src.empty_ping_mode),
+    ping_order: parseProbeOrder(src.ping_order).join(','),
+    ping_layout: normalizePingLayout(src.ping_layout),
     hero_peak: normalizeHeroPeak(src.hero_peak),
     pond: boolOrDefault(src.pond, DEFAULTS.pond),
     scene: normalizeScene(src.scene),

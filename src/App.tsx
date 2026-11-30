@@ -1,7 +1,7 @@
 import { lazy, startTransition, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { PrivateAuthGate, TurnstileGate, WsTimeoutModal } from "@/components/AuthGates"
-import { PingConfig, usePingRanks } from "@/components/CardPing"
+import { PingConfig, presentCarrierKeys, usePingRanks } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
 import { Hero } from "@/components/Hero"
@@ -15,6 +15,7 @@ import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCfsmNodes } from "@/lib/api"
 import { loadSiteConfigsOnce, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
+import { getCfsmCarriers } from "@/lib/cfsmAdapter"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
 import {
   clearLocalPrefs,
@@ -451,12 +452,25 @@ export default function App() {
     () => ({
       show: config.show_ping,
       probes: config.ping_probes,
+      order: config.ping_order,
+      layout: config.ping_layout,
       hours: primaryConfig?.latency_window?.hours ?? 2,
       style: config.ping_style,
       emptyMode: config.empty_ping_mode,
     }),
-    [config.show_ping, config.ping_probes, config.ping_style, config.empty_ping_mode, primaryConfig?.latency_window?.hours],
+    [config.show_ping, config.ping_probes, config.ping_order, config.ping_layout, config.ping_style, config.empty_ping_mode, primaryConfig?.latency_window?.hours],
   )
+
+  // The carriers any node reports, named as the primary site names them: what the
+  // settings panel offers to reorder. Keyed on the joined keys so the 1 s WS
+  // refresh of `nodes` does not hand the panel a new array every second.
+  const carrierKeys = useMemo(() => presentCarrierKeys(nodes ?? []).join(","), [nodes])
+  const pingCarriers = useMemo(() => {
+    const keys = carrierKeys ? carrierKeys.split(",") : ["ct", "cu", "cm", "bd"]
+    return getCfsmCarriers(primaryConfig)
+      .filter((c) => keys.includes(c.key))
+      .map((c) => ({ key: c.key, name: c.name }))
+  }, [carrierKeys, primaryConfig])
 
   const [filters, setFilters] = useState<Filters>(() => {
     const sort = stored("glyphscape:sort")
@@ -631,6 +645,7 @@ export default function App() {
               {canFetchServers && (
                 <SettingsMenu
                   config={config}
+                  carriers={pingCarriers}
                   authorized={authorized}
                   onUpdate={updateLocalConfig}
                   onSaveServer={handleSaveServerConfig}

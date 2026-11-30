@@ -415,8 +415,8 @@ export function NodeDetail({
     return new Map(node.routes.map((r) => [idMap[r.key], r]))
   }, [node.routes])
   const pingLines = useMemo(
-    () => (pingSettings.show ? buildNodeProbeLines(node, pingSettings.probes) : []),
-    [pingSettings.show, node, pingSettings.probes],
+    () => (pingSettings.show ? buildNodeProbeLines(node, pingSettings.probes, pingSettings.order) : []),
+    [pingSettings.show, node, pingSettings.probes, pingSettings.order],
   )
   const openLatencyTab = useCallback(() => {
     setTab("latency")

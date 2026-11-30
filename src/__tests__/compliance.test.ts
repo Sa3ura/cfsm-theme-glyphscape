@@ -458,6 +458,21 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(alignedLiveBlocks.slots.slice(16)).toEqual([45, 42, 49, 51])
   })
 
+  it('applies the custom carrier order before the 4-line cap and sanitizes ping_order / ping_layout', () => {
+    const fiveProbes = serverToNode({ ...baseServer, ping_cm: 60, ping_node_1: 12 })
+    expect(buildNodeProbeLines(fiveProbes, '').map((l) => l.key)).toEqual(['ct', 'cu', 'cm', 'bd'])
+    // node_1 promoted to the front comes into view; unlisted carriers keep their default order after it
+    expect(buildNodeProbeLines(fiveProbes, '', 'node_1,cm').map((l) => l.key)).toEqual(['node_1', 'cm', 'ct', 'cu'])
+    // tri-state is untouched by reordering: cu timeout stays null, bd 0 ms stays 0
+    const reordered = buildNodeProbeLines(fiveProbes, '', 'bd,cu')
+    expect(reordered.slice(0, 2).map((l) => [l.key, l.latest])).toEqual([['bd', 0], ['cu', null]])
+
+    const cfg = sanitizeConfig({ ping_order: ' cm, bogus,ct,cm ', ping_layout: 'grid' })
+    expect(cfg.ping_order).toBe('cm,ct')
+    expect(cfg.ping_layout).toBe('grid')
+    expect(sanitizeConfig({ ping_order: 42, ping_layout: 'columns' })).toMatchObject({ ping_order: '', ping_layout: 'rows' })
+  })
+
   it('preserves route_ct/cu/cm on partial WS batchUpdate and maps routes onto nodes and probe lines', () => {
     const withRoutes: Server = {
       ...baseServer,
