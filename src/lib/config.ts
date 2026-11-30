@@ -17,7 +17,8 @@ export type Config = {
   show_ping: boolean
   ping_probes: string
   ping_style: 'blocks' | 'chart' | 'compact'
-  empty_ping_mode: 'compact' | 'info' | 'placeholder'
+  /** `auto`: `info` when some node shows latency, `compact` when none does. */
+  empty_ping_mode: 'auto' | 'compact' | 'info' | 'placeholder'
   /** Comma-separated carrier keys (`ct,cu,cm,bd,node_1…`); empty keeps the backend order. */
   ping_order: string
   ping_layout: 'rows' | 'grid'
@@ -43,7 +44,7 @@ export const DEFAULTS: Config = {
   show_ping: true,
   ping_probes: '',
   ping_style: 'blocks',
-  empty_ping_mode: 'compact',
+  empty_ping_mode: 'auto',
   ping_order: '',
   ping_layout: 'rows',
   hero_peak: 'cpu',
@@ -81,7 +82,7 @@ function normalizePingStyle(v: unknown): Config['ping_style'] {
 }
 
 function normalizeEmptyPingMode(v: unknown): Config['empty_ping_mode'] {
-  if (v === 'compact' || v === 'info' || v === 'placeholder') return v
+  if (v === 'auto' || v === 'compact' || v === 'info' || v === 'placeholder') return v
   return DEFAULTS.empty_ping_mode
 }
 

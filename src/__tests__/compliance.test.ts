@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { alignProbeLineForBlocks, buildNodeProbeLines } from '@/components/CardPing'
+import { alignProbeLineForBlocks, buildNodeProbeLines, trafficPaths } from '@/components/CardPing'
+import { evenGrain, nodeThroughput, sample, SPEED_GAP, speedHistory } from '@/lib/api'
 import {
   mapHistoryToGlyphscape,
   normalizeBillingCycle,
@@ -392,7 +393,9 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
       hero_peak: 'disk',
     })
     expect(fallback.ping_style).toBe('blocks')
-    expect(fallback.empty_ping_mode).toBe('compact')
+    expect(fallback.empty_ping_mode).toBe('auto')
+    expect(DEFAULTS.empty_ping_mode).toBe('auto')
+    expect(sanitizeConfig({ empty_ping_mode: 'placeholder' }).empty_ping_mode).toBe('placeholder')
     expect(fallback.hero_peak).toBe('cpu')
     expect(sanitizeConfig({ hero_peak: 'net' }).hero_peak).toBe('net')
 
@@ -502,5 +505,32 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(lines.find((l) => l.key === 'ct')?.route?.value).toBe('CN2 GIA')
     expect(lines.find((l) => l.key === 'cu')?.route?.value).toBe('9929')
     expect(lines.find((l) => l.key === 'bd')?.route).toBeUndefined()
+  })
+
+  it('builds the no-latency traffic fill from in-memory WS samples only, breaking on gaps', () => {
+    speedHistory.length = 0
+    const t = Date.now() - 120_000
+    const online = { ...serverToNode(baseServer, null), id: 'n1' }
+    sample([online], t)
+    sample([{ ...online, online: false }], t + 5_000)
+    sample([online], t + 10_000)
+    // Only the samples that saw the node online count; an offline one is a gap, not a zero.
+    expect(nodeThroughput('n1').map((p) => p.at)).toEqual([t, t + 10_000])
+    expect(nodeThroughput('missing')).toEqual([])
+
+    const pts = [
+      { at: 0, rx: 10, tx: 5 },
+      { at: 5_000, rx: 20, tx: 5 },
+      { at: 5_000 + SPEED_GAP + 1, rx: 30, tx: 5 },
+      { at: 5_000 + SPEED_GAP + 6_000, rx: 40, tx: 5 },
+    ]
+    const paths = trafficPaths(pts, (p) => p.rx, 40)
+    expect(paths.lines).toHaveLength(2)
+    expect(paths.areas).toHaveLength(2)
+    expect(trafficPaths(pts.slice(0, 1), (p) => p.rx, 40).lines).toEqual([])
+    // 1 s samples average into 10 s bins.
+    const dense = Array.from({ length: 20 }, (_, i) => ({ at: 1_000_000 + i * 1_000, rx: i, tx: 0 }))
+    expect(evenGrain(dense).length).toBeLessThanOrEqual(3)
+    speedHistory.length = 0
   })
 })

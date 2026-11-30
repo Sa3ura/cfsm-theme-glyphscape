@@ -1,9 +1,10 @@
-import { createContext, memo, useContext, useMemo, useState } from "react"
+import { createContext, memo, useContext, useId, useMemo, useState } from "react"
 
+import { InIcon, OutIcon } from "@/components/icons"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
-import type { Node } from "@/lib/api"
+import { evenGrain, nodeThroughput, SPEED_GAP, type Node } from "@/lib/api"
 import { getCfsmCarriers, isProbeHiddenValue, orderCarriers } from "@/lib/cfsmAdapter"
-import { bytes, cpuName, pair } from "@/lib/format"
+import { rate } from "@/lib/format"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
 import type { RouteEntry } from "@/lib/routeType"
 import { cn } from "@/lib/utils"
@@ -20,7 +21,10 @@ export type PingSettings = {
   layout: PingLayout
   hours?: number
   style: PingStyle
+  /** Resolved mode: the setting's `auto` is decided upstream from whether any node has latency. */
   emptyMode: EmptyPingMode
+  /** Lines the 占位 skeleton draws, matching how many carriers the other cards show. */
+  ghostLines?: number
 }
 export const PingConfig = createContext<PingSettings>({
   show: true,
@@ -518,64 +522,262 @@ function SparkPingChart({
   )
 }
 
-function EmptyPingSlot({ node, mode, bare = false }: { node: Node; mode: EmptyPingMode; bare?: boolean }) {
-  if (mode === "compact") return null
-  if (mode === "placeholder") {
-    return (
-      <div className="mt-3 flex flex-1 items-center justify-center border-t pt-3 text-xs text-muted-foreground/70">
-        未配置三网监测
-      </div>
-    )
+const TRAFFIC_W = 100
+const TRAFFIC_H = 40
+const TRAFFIC_PAD = 3
+
+type TrafficPoint = { at: number; rx: number; tx: number }
+
+/** `近 N 分钟` for a span of samples, seconds below a minute. */
+function spanLabel(ms: number): string {
+  const sec = Math.max(1, Math.round(ms / 1000))
+  return sec < 60 ? `近 ${sec} 秒` : `近 ${Math.round(sec / 60)} 分钟`
+}
+
+/** Line and area paths per unbroken run: a stretch longer than `SPEED_GAP` splits the line. */
+export function trafficPaths(history: TrafficPoint[], pick: (p: TrafficPoint) => number, top: number) {
+  if (history.length < 2) return { lines: [] as string[], areas: [] as string[] }
+  const t0 = history[0].at
+  const span = Math.max(1, history[history.length - 1].at - t0)
+  const x = (at: number) => ((at - t0) / span) * TRAFFIC_W
+  const y = (v: number) => TRAFFIC_H - TRAFFIC_PAD - (Math.max(0, v) / top) * (TRAFFIC_H - TRAFFIC_PAD * 2)
+  const runs: TrafficPoint[][] = []
+  for (const p of history) {
+    const run = runs[runs.length - 1]
+    if (run && p.at - run[run.length - 1].at <= SPEED_GAP) run.push(p)
+    else runs.push([p])
+  }
+  const lines: string[] = []
+  const areas: string[] = []
+  for (const run of runs) {
+    const pts = run.map((p) => `${x(p.at).toFixed(2)},${y(pick(p)).toFixed(2)}`)
+    // A lone sample still gets a short tick so it is visible.
+    const d = run.length === 1 ? `M${pts[0]} h0.6` : `M${pts.join(" L")}`
+    lines.push(d)
+    if (run.length > 1) areas.push(`${d} L${x(run[run.length - 1].at).toFixed(2)},${TRAFFIC_H} L${x(run[0].at).toFixed(2)},${TRAFFIC_H} Z`)
+  }
+  return { lines, areas }
+}
+
+/**
+ * Fill for a card with no latency probes: the node's own up/down throughput over
+ * the last minutes, accumulated in memory from the WebSocket feed (the same
+ * samples as the hero chart). No extra request is made for it.
+ */
+function TrafficFill({ node }: { node: Node }) {
+  // A gradient id inside `url(#…)` must not carry useId's punctuation.
+  const gid = `tf${useId().replace(/[^\w-]/g, "")}`
+  const [hover, setHover] = useState<number | null>(null)
+  // `node` changes whenever its metrics do, which is also when a new sample lands.
+  const history = useMemo(() => (node.online ? evenGrain(nodeThroughput(node.id)) : []), [node])
+  const model = useMemo(() => {
+    if (history.length < 2) return null
+    const peakRx = Math.max(...history.map((p) => p.rx))
+    const peakTx = Math.max(...history.map((p) => p.tx))
+    const top = Math.max(peakRx, peakTx, 1024) * 1.12
+    return {
+      peakRx,
+      peakTx,
+      rx: trafficPaths(history, (p) => p.rx, top),
+      tx: trafficPaths(history, (p) => p.tx, top),
+      t0: history[0].at,
+      span: Math.max(1, history[history.length - 1].at - history[0].at),
+    }
+  }, [history])
+
+  const active = model && hover !== null ? history[Math.min(hover, history.length - 1)] : null
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!model) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const target = model.t0 + Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * model.span
+    let best = 0
+    for (let i = 1; i < history.length; i++) {
+      if (Math.abs(history[i].at - target) < Math.abs(history[best].at - target)) best = i
+    }
+    setHover(best)
   }
 
-  const stack = node.ipv4Ok && node.ipv6Ok ? "IPv4/6" : node.ipv4Ok ? "IPv4" : node.ipv6Ok ? "IPv6" : "—"
-  const swap =
-    node.swap_total > 0
-      ? node.metrics
-        ? pair(node.metrics.swap_used, node.swap_total)
-        : bytes(node.swap_total)
-      : "未启用"
-  const kernelShort = node.kernel ? node.kernel.split("-")[0] : "—"
-  const fourthLabel = node.sysConfig?.show_tf !== false ? "连接" : "处理器"
-  const fourthValue =
-    node.sysConfig?.show_tf !== false
-      ? node.metrics
-        ? `${node.metrics.tcp}/${node.metrics.udp}`
-        : "—"
-      : node.cpu_name
-        ? cpuName(node.cpu_name)
-        : node.arch || "—"
-  const fourthTip =
-    node.sysConfig?.show_tf !== false
-      ? node.metrics
-        ? `TCP ${node.metrics.tcp} · UDP ${node.metrics.udp} · 进程 ${node.metrics.procs}`
-        : undefined
-      : node.cpu_name || undefined
-
   return (
-    <div className={cn(!bare && "mt-3 flex-1 border-t pt-3", "flex flex-col justify-center")}>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">网络</span>
-          <span className="tnum truncate">{stack}</span>
-        </div>
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">Swap</span>
-          <span className="tnum truncate" data-tip={swap} data-tip-overflow="">
-            {swap}
+    <div className="flex min-h-0 flex-1 flex-col text-xs">
+      <div className="flex min-h-[1.125rem] items-center justify-between gap-2">
+        <span className="shrink-0 text-muted-foreground">实时流量</span>
+        {model && (
+          <span className="tnum inline-flex min-w-0 items-center gap-2 truncate text-[11px]">
+            {!active && <span className="text-muted-foreground">峰值</span>}
+            <span className="inline-flex items-center gap-0.5">
+              <InIcon className="size-3 text-rx" />
+              {rate(active ? active.rx : model.peakRx)}
+            </span>
+            <span className="inline-flex items-center gap-0.5">
+              <OutIcon className="size-3 text-tx" />
+              {rate(active ? active.tx : model.peakTx)}
+            </span>
           </span>
-        </div>
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">内核</span>
-          <span className="tnum truncate" data-tip={node.kernel || undefined}>
-            {kernelShort}
-          </span>
-        </div>
-        <div className="flex min-w-0 items-center justify-between gap-2" data-tip={fourthTip}>
-          <span className="shrink-0 text-muted-foreground">{fourthLabel}</span>
-          <span className="tnum truncate">{fourthValue}</span>
-        </div>
+        )}
       </div>
+
+      {model ? (
+        <>
+          <div
+            className="relative mt-1.5 min-h-12 flex-1 select-none"
+            onPointerMove={onMove}
+            onPointerLeave={() => setHover(null)}
+            role="img"
+            aria-label={`实时流量曲线，${spanLabel(model.span)}，下行峰值 ${rate(model.peakRx)}，上行峰值 ${rate(model.peakTx)}`}
+          >
+            <svg
+              viewBox={`0 0 ${TRAFFIC_W} ${TRAFFIC_H}`}
+              preserveAspectRatio="none"
+              className="absolute inset-0 h-full w-full overflow-visible"
+              aria-hidden
+            >
+              <defs>
+                <linearGradient id={`${gid}rx`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="var(--rx)" stopOpacity="0.26" />
+                  <stop offset="1" stopColor="var(--rx)" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <line x1="0" y1={TRAFFIC_H - 0.5} x2={TRAFFIC_W} y2={TRAFFIC_H - 0.5} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
+              {model.rx.areas.map((d, i) => <path key={`a${i}`} d={d} fill={`url(#${gid}rx)`} />)}
+              {model.rx.lines.map((d, i) => (
+                <path key={`r${i}`} d={d} fill="none" stroke="var(--rx)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              ))}
+              {model.tx.lines.map((d, i) => (
+                <path key={`t${i}`} d={d} fill="none" stroke="var(--tx)" strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              ))}
+            </svg>
+            {active && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-foreground/30"
+                style={{ left: `${((active.at - model.t0) / model.span) * 100}%` }}
+              />
+            )}
+          </div>
+          <div className="tnum mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground/80">
+            <span>{active ? hhmm(active.at, true) : spanLabel(model.span)}</span>
+            <span className="inline-flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1"><span className="h-0.5 w-2.5 rounded-full bg-rx" />下行</span>
+              <span className="inline-flex items-center gap-1"><span className="h-0 w-2.5 border-t-[1.5px] border-dashed border-tx" />上行</span>
+            </span>
+          </div>
+        </>
+      ) : (
+        <div className="mt-1.5 flex min-h-12 flex-1 flex-col justify-end">
+          <div className="border-t border-dashed border-muted-foreground/40" />
+          <div className="mt-1 text-[10px] text-muted-foreground/80">
+            {node.online ? "正在记录实时流量…" : "离线，暂无实时流量"}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A dim label bar standing in for a carrier name. */
+const GhostLabel = () => <span className="h-2 w-8 shrink-0 rounded-sm bg-foreground/10" />
+const GhostValue = () => <span className="tnum shrink-0 text-muted-foreground/60">—</span>
+const GhostBlocks = ({ className }: { className: string }) => (
+  <span className={cn("-mr-px flex min-w-0", className)}>
+    {Array.from({ length: 20 }, (_, i) => (
+      <span key={i} className="h-full min-w-0 flex-1 pr-px">
+        <span className="block h-full w-full rounded-[1px] bg-foreground/[0.07]" />
+      </span>
+    ))}
+  </span>
+)
+
+/**
+ * Placeholder for a card with no latency probes: an empty outline of the latency
+ * block in the current style and layout, so it lines up with its neighbours.
+ */
+function PingSkeleton({ lines, style, layout }: { lines: number; style: PingStyle; layout: PingLayout }) {
+  const grid = layout === "grid" && lines > 1
+  const rows = Array.from({ length: lines }, (_, i) => i)
+  const leaderRow = (i: number) => (
+    <div key={i} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
+      {style === "chart" && <span className="size-1.5 shrink-0 rounded-full bg-foreground/15" />}
+      <GhostLabel />
+      <span className="min-w-0 flex-1 border-b border-dotted border-border/55" />
+      <GhostValue />
+    </div>
+  )
+  let body
+  if (style === "blocks") {
+    body = grid ? (
+      <div className={cn(GRID_CLS, "gap-y-2")}>
+        {rows.map((i) => (
+          <div key={i} className="min-w-0 space-y-1">
+            <div className="flex min-h-[1.125rem] items-center justify-between gap-1.5">
+              <GhostLabel />
+              <GhostValue />
+            </div>
+            <GhostBlocks className="h-2" />
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div className="space-y-1.5">
+        {rows.map((i) => (
+          <div key={i} className="grid min-h-[1.125rem] grid-cols-[4.25rem_minmax(0,1fr)_5.25rem] items-center gap-2">
+            <GhostLabel />
+            <GhostBlocks className="h-2.5" />
+            <span className="text-right"><GhostValue /></span>
+          </div>
+        ))}
+      </div>
+    )
+  } else {
+    body = (
+      <>
+        <div className={grid ? cn(GRID_CLS, style === "chart" ? "gap-y-1" : "gap-y-1.5") : style === "chart" ? "space-y-1" : "space-y-1.5"}>
+          {rows.map(leaderRow)}
+        </div>
+        {style === "chart" && (
+          <div className="mt-1.5">
+            <div className="flex h-13 flex-col justify-between py-1.5">
+              <div className="border-t border-dashed border-border" />
+              <div className="border-t border-dashed border-border" />
+            </div>
+            <div className="mt-1 h-[15px]" />
+          </div>
+        )}
+      </>
+    )
+  }
+  return (
+    <div className="relative pt-1 text-xs select-none">
+      <div aria-hidden className="opacity-70">{body}</div>
+      <div className="absolute inset-0 flex items-center justify-center">
+        <span className="rounded-full border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground shadow-xs">
+          未配置三网监测
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** What a card with no latency lines shows in their place, under any route badges. */
+function EmptyPingSlot({ node, mode, ghostLines, style, layout }: {
+  node: Node
+  mode: EmptyPingMode
+  ghostLines: number
+  style: PingStyle
+  layout: PingLayout
+}) {
+  const routes = node.routes.length > 0 ? <RouteStrip routes={node.routes} compact /> : null
+  if (mode === "compact") {
+    return routes && <div className="mt-3 border-t pt-2.5">{routes}</div>
+  }
+  return (
+    <div className={cn("mt-3 flex flex-1 flex-col border-t", mode === "info" ? "pt-2.5" : "pt-2")}>
+      {routes && <div className="mb-2">{routes}</div>}
+      {mode === "info" ? (
+        <TrafficFill node={node} />
+      ) : (
+        <PingSkeleton lines={ghostLines} style={style} layout={layout} />
+      )}
     </div>
   )
 }
@@ -759,7 +961,7 @@ export type OpenNode = (id: string, tab?: "resources" | "latency") => void
  * Also displays configured `route_ct/cu/cm` route badges inline or as a compact strip.
  */
 export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
-  const { show, probes, order, layout, hours = 2, style, emptyMode } = useContext(PingConfig)
+  const { show, probes, order, layout, hours = 2, style, emptyMode, ghostLines = 3 } = useContext(PingConfig)
   if (!show) {
     if (!node.routes.length) return null
     return (
@@ -770,22 +972,7 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
   }
   const lines = buildNodeProbeLines(node, probes, order)
   if (!lines.length) {
-    if (node.routes.length > 0) {
-      if (emptyMode === "info") {
-        return (
-          <div className="mt-3 flex flex-1 flex-col justify-between gap-2.5 border-t pt-2.5">
-            <RouteStrip routes={node.routes} compact />
-            <EmptyPingSlot node={node} mode={emptyMode} bare />
-          </div>
-        )
-      }
-      return (
-        <div className="mt-3 border-t pt-2.5">
-          <RouteStrip routes={node.routes} compact />
-        </div>
-      )
-    }
-    return <EmptyPingSlot node={node} mode={emptyMode} />
+    return <EmptyPingSlot node={node} mode={emptyMode} ghostLines={ghostLines} style={style} layout={layout} />
   }
   const clickable = !!onOpen
   const realtimeOnly = node.sysConfig?.show_three_net_details === false

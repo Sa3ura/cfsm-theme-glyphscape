@@ -349,7 +349,7 @@ export function SettingsMenu({
               <Segmented
                 label="无三网卡片"
                 value={config.empty_ping_mode}
-                items={[["compact", "紧凑"], ["info", "补位"], ["placeholder", "占位"]]}
+                items={[["auto", "自动"], ["compact", "紧凑"], ["info", "补位"], ["placeholder", "占位"]]}
                 onChange={(val) => onUpdate({ empty_ping_mode: val })}
               />
             </Item>

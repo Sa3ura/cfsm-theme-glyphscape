@@ -448,6 +448,13 @@ export default function App() {
   )
 
   const rates = useRates(!configLoading && config.live_rates)
+
+  // The carriers any node reports, named as the primary site names them: what the
+  // settings panel offers to reorder. Keyed on the joined keys so the 1 s WS
+  // refresh of `nodes` does not hand the panel a new array every second.
+  const carrierKeys = useMemo(() => presentCarrierKeys(nodes ?? []).join(","), [nodes])
+  const carrierCount = carrierKeys ? carrierKeys.split(",").length : 0
+
   const pingSettings = useMemo(
     () => ({
       show: config.show_ping,
@@ -456,15 +463,15 @@ export default function App() {
       layout: config.ping_layout,
       hours: primaryConfig?.latency_window?.hours ?? 2,
       style: config.ping_style,
-      emptyMode: config.empty_ping_mode,
+      // `auto` only fills the slot when some card actually has latency to line up with.
+      emptyMode:
+        config.empty_ping_mode === "auto"
+          ? carrierCount > 0 ? "info" as const : "compact" as const
+          : config.empty_ping_mode,
+      ghostLines: Math.min(4, carrierCount) || 3,
     }),
-    [config.show_ping, config.ping_probes, config.ping_order, config.ping_layout, config.ping_style, config.empty_ping_mode, primaryConfig?.latency_window?.hours],
+    [config.show_ping, config.ping_probes, config.ping_order, config.ping_layout, config.ping_style, config.empty_ping_mode, carrierCount, primaryConfig?.latency_window?.hours],
   )
-
-  // The carriers any node reports, named as the primary site names them: what the
-  // settings panel offers to reorder. Keyed on the joined keys so the 1 s WS
-  // refresh of `nodes` does not hand the panel a new array every second.
-  const carrierKeys = useMemo(() => presentCarrierKeys(nodes ?? []).join(","), [nodes])
   const pingCarriers = useMemo(() => {
     const keys = carrierKeys ? carrierKeys.split(",") : ["ct", "cu", "cm", "bd"]
     return getCfsmCarriers(primaryConfig)

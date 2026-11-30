@@ -131,6 +131,56 @@ export function throughput(ids: Iterable<string>): { at: number; rx: number; tx:
   })
 }
 
+/**
+ * One node's own throughput line: only the entries that sampled it (online with
+ * metrics), so an offline stretch reads as a gap rather than a drop to zero.
+ */
+export function nodeThroughput(id: string): { at: number; rx: number; tx: number }[] {
+  const out: { at: number; rx: number; tx: number }[] = []
+  for (const { at, speeds } of speedHistory) {
+    const speed = speeds.get(id)
+    if (speed) out.push({ at, rx: speed.rx, tx: speed.tx })
+  }
+  return out
+}
+
+/** Gap (ms) between two samples past which a throughput line breaks instead of bridging. */
+export const SPEED_GAP = 30_000
+const GRAIN = 10_000
+
+/**
+ * Averages a throughput line into 10 s bins, so a 1 s WS feed and a slow agent
+ * draw at the same density. Isolated samples (a gap on both sides) pass through.
+ */
+export function evenGrain(history: { at: number; rx: number; tx: number }[]) {
+  const out: { at: number; rx: number; tx: number }[] = []
+  let bin: { key: number; at: number; rx: number; tx: number; n: number } | null = null
+  const flush = () => {
+    if (bin) out.push({ at: bin.at / bin.n, rx: bin.rx / bin.n, tx: bin.tx / bin.n })
+    bin = null
+  }
+  for (let i = 0; i < history.length; i++) {
+    const s = history[i]
+    const next = history[i + 1]
+    const prev = history[i - 1]
+    const coarse = (!prev || s.at - prev.at > SPEED_GAP) && (!next || next.at - s.at > SPEED_GAP)
+    if (coarse) {
+      flush()
+      out.push(s)
+      continue
+    }
+    const key = Math.floor(s.at / GRAIN)
+    if (bin && bin.key !== key) flush()
+    bin ??= { key, at: 0, rx: 0, tx: 0, n: 0 }
+    bin.at += s.at
+    bin.rx += s.rx
+    bin.tx += s.tx
+    bin.n++
+  }
+  flush()
+  return out
+}
+
 function same(a: unknown, b: unknown, depth = 2): boolean {
   if (Object.is(a, b)) return true
   if (!depth || typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false

@@ -3,7 +3,7 @@ import { InIcon, OutIcon } from "@/components/icons"
 
 import { daysLeft, deployed } from "@/components/NodeCard"
 import { Regions } from "@/components/Regions"
-import { SPEED_WINDOW, throughput, type Node } from "@/lib/api"
+import { evenGrain, SPEED_WINDOW, throughput, type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
 import { bytes, money, pair, pct, percent, rate } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -51,36 +51,6 @@ function Figure({ text, className }: { text: string; className?: string }) {
       {at >= 0 && <span className="ml-1 text-[0.5em] font-normal text-muted-foreground">{text.slice(at + 1)}</span>}
     </span>
   )
-}
-
-const GRAIN = 10_000
-function evenGrain(history: { at: number; rx: number; tx: number }[]) {
-  const out: { at: number; rx: number; tx: number }[] = []
-  let bin: { key: number; at: number; rx: number; tx: number; n: number } | null = null
-  const flush = () => {
-    if (bin) out.push({ at: bin.at / bin.n, rx: bin.rx / bin.n, tx: bin.tx / bin.n })
-    bin = null
-  }
-  for (let i = 0; i < history.length; i++) {
-    const s = history[i]
-    const next = history[i + 1]
-    const prev = history[i - 1]
-    const coarse = (!prev || s.at - prev.at > 30_000) && (!next || next.at - s.at > 30_000)
-    if (coarse) {
-      flush()
-      out.push(s)
-      continue
-    }
-    const key = Math.floor(s.at / GRAIN)
-    if (bin && bin.key !== key) flush()
-    bin ??= { key, at: 0, rx: 0, tx: 0, n: 0 }
-    bin.at += s.at
-    bin.rx += s.rx
-    bin.tx += s.tx
-    bin.n++
-  }
-  flush()
-  return out
 }
 
 function Wake({ ids }: { ids: string[] }) {

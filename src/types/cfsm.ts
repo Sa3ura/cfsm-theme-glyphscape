@@ -148,7 +148,7 @@ export interface GlyphscapeThemeOptions {
   show_ping?: boolean
   ping_probes?: string
   ping_style?: 'blocks' | 'chart' | 'compact'
-  empty_ping_mode?: 'compact' | 'info' | 'placeholder'
+  empty_ping_mode?: 'auto' | 'compact' | 'info' | 'placeholder'
   ping_order?: string
   ping_layout?: 'rows' | 'grid'
   hero_peak?: 'cpu' | 'mem' | 'net'
