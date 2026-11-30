@@ -347,23 +347,22 @@ function SparkPingChart({
     setHoverIdx(best)
   }
 
-  const hasRoutes = lines.some((l) => Boolean(l.route))
-
   return (
     <div>
-      <div className={cn("grid gap-x-3 gap-y-1 text-xs", hasRoutes ? "grid-cols-1 @[23rem]:grid-cols-2" : "grid-cols-2")}>
+      <div className="space-y-1 text-xs">
         {lines.map((line, i) => {
           const color = CHART_COLORS[i % CHART_COLORS.length]
           const hoveredVal = activeTs !== null ? model.paths[i]?.byTs.get(activeTs) : undefined
           const shownVal = activeTs !== null ? hoveredVal : line.latest
           const lossNum = typeof line.loss === "number" ? line.loss : 0
           return (
-            <div key={line.key} className="flex min-w-0 items-center justify-between gap-2">
+            <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5">
               <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground">
                 <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />
                 <span className={cn("truncate", line.route && "shrink-0 max-w-[4.5rem]")}>{line.name}</span>
                 {line.route && <RouteBadge route={line.route} compact />}
               </span>
+              <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
               <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(shownVal))}>
                 {ms(shownVal)}
                 {activeTs === null &&
@@ -539,7 +538,7 @@ function EmptyPingSlot({ node, mode, bare = false }: { node: Node; mode: EmptyPi
 
   return (
     <div className={cn(!bare && "mt-3 flex-1 border-t pt-3", "flex flex-col justify-center")}>
-      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
         <div className="flex min-w-0 items-center justify-between gap-2">
           <span className="shrink-0 text-muted-foreground">网络</span>
           <span className="tnum truncate">{stack}</span>
@@ -616,7 +615,7 @@ function ProbeRow({
   return (
     <div
       className={cn(
-        "grid items-center gap-2 text-xs",
+        "grid min-h-[1.125rem] items-center gap-2 text-xs",
         wideLabel ? "grid-cols-[minmax(0,7.5rem)_minmax(4rem,1fr)_4.75rem]" : "grid-cols-[4.25rem_minmax(0,1fr)_5.25rem]",
       )}
     >
@@ -655,9 +654,8 @@ function ProbeRow({
 }
 
 function CompactPingGrid({ lines, hours }: { lines: ProbeLine[]; hours: number }) {
-  const hasRoutes = lines.some((l) => Boolean(l.route))
   return (
-    <div className={cn("grid gap-x-3 gap-y-1 text-xs", hasRoutes ? "grid-cols-1 @[23rem]:grid-cols-2" : "grid-cols-2")}>
+    <div className="space-y-1.5 text-xs">
       {lines.map((line) => {
         const lossNum = typeof line.loss === "number" ? line.loss : 0
         const lossSuffix =
@@ -665,11 +663,12 @@ function CompactPingGrid({ lines, hours }: { lines: ProbeLine[]; hours: number }
         const routeSuffix = line.route ? ` (${line.route.value})` : ""
         const summary = `${line.name}${routeSuffix} · 实时延迟（近 ${hours} 小时详细曲线请点击查看）${lossSuffix}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时`
         return (
-          <div key={line.key} className="flex min-w-0 items-center justify-between gap-2" data-tip={summary}>
-            <span className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground">
-              <span className={cn("truncate", line.route && "shrink-0 max-w-[3.5rem]")}>{line.name}</span>
+          <div key={line.key} className="flex min-h-[1.125rem] min-w-0 items-center gap-1.5" data-tip={summary}>
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground">
+              <span className={cn("truncate", line.route && "shrink-0 max-w-[4.5rem]")}>{line.name}</span>
               {line.route && <RouteBadge route={line.route} compact />}
             </span>
+            <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
             <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(line.latest))}>
               {ms(line.latest)}
               {line.loss === null ? (
