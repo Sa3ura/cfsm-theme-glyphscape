@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A React 19 + Vite 6 + Tailwind 4 single-page **theme** for [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor/) (a Cloudflare Worker + D1 server-monitoring backend). The repo ships no backend: the built `dist/` (`index.html` + `assets/` only) is served by the Worker as a custom theme, or hosted statically on GitHub Pages and pointed at one or more Worker origins. README and UI strings are Chinese.
+
+## Commands
+
+```bash
+npm run dev            # Vite on :5173; proxies /api (incl. WS), /flags, /os-icons to VITE_DEV_PROXY_TARGET (default https://localhost:8787)
+npm run typecheck      # tsc --noEmit (strict, noUnusedLocals/Parameters)
+npm test               # vitest run (all tests)
+npx vitest run src/lib/format.test.ts        # single file
+npx vitest run -t "tri-state"                # single test by name
+npm run build          # vite build -> dist/
+npm run build:github-page   # vite build + inject <meta name="apiBase|cspApi|cspStatic">, <title>, background from env/.env
+npm run validate:dist  # MUST pass; see "Compliance guardrails"
+```
+
+CI (`.github/workflows/build.yml`) runs typecheck → test → build (GitHub Pages variant if any of `API_BASE/TITLE/BACKGROUND_IMAGE/CSP_API/CSP_STATIC` secrets are set) → `validate:dist`, then commits `dist/` onto the `dist` branch on every push to `main`. Don't commit `dist/` on `main`.
+
+`.oxlintrc.json` exists but oxlint is not a dependency and there is no lint script; run `npx oxlint` ad hoc if needed (`src/vendor/**` is ignored).
+
+Tests default to the Node environment; tests touching `document`/`localStorage` need the `// @vitest-environment jsdom` pragma at the top (see `src/__tests__/compliance.test.ts`). On Node ≥ 25 the built-in `localStorage` global shadows jsdom's and every compliance test fails with `Cannot read properties of undefined (reading 'clear')`; run with `NODE_OPTIONS=--no-experimental-webstorage` (CI uses Node 22 and is unaffected).
+
+## Compliance guardrails (enforced by `scripts/validate-dist.mjs` and `src/__tests__/compliance.test.ts`)
+
+The theme must respect the backend's public API surface and D1 quota. `validate:dist` scans every non-test file under `src/` (excluding `vendor/` and `__tests__/`) and fails if:
+
+- any `/api/...` literal is not one of `/api/config`, `/api/servers`, `/api/server`, `/api/history/all`, `/api/ws`, `/api/theme_options`;
+- it contains `/admin/api`, `/updateDatabase`, `/clearHistory`, `/api/rpc2`, `save_settings`, `/api/me`, `/api/nodes`, `/api/themes/`;
+- `setInterval` appears anywhere except `src/lib/cfsmWs.ts` (the 1 s WS render throttle). No REST polling — live data comes only from the WebSocket.
+- `dist/` contains anything other than `index.html` and `assets/` (hence `publicDir: false` and inline/bundled assets).
+
+Other invariants the compliance test locks in:
+- `/api/history/all` only accepts hours in `ALLOWED_HISTORY_HOURS` (`cfsmApi.ts`); it is used only on the node detail page, **never** polled from the homepage.
+- Ping/loss values are tri-state: `false` (or `''`/`'false'`) = probe hidden, `null` = timeout (kept in legend), `0` = a valid 0 ms reading. Don't collapse these with truthiness checks.
+- WS `batchUpdate` payloads are partial; `mergeServerMetrics` must keep unspecified fields (including `route_ct/cu/cm`) and normalize second-precision timestamps to ms.
+- Auth: 401 clears the JWT, 403 clears Turnstile cache, without reload loops. All four `is_public × turnstile_enabled` combinations must work.
+
+## Architecture
+
+Data flows backend → raw `Server` (`src/types/cfsm.ts`, backend shape, MB units, string flags) → adapter → Glyphscape `Node` (`src/lib/api.ts`, bytes, normalized currency/billing/country) → components.
+
+- **`lib/cfsmConfig.ts`** — resolves API base(s): `<meta name="apiBase">` (comma-separated, multi-site) or same origin. Everything is multi-site aware; servers carry `_apiBase` and node ids are keyed by base + id.
+- **`lib/cfsmHttp.ts`** — fetch wrapper: JWT / Turnstile headers, localStorage token keys (`STORAGE_KEYS`), 401/403 handling.
+- **`lib/cfsmApi.ts`** — the only place endpoints are called: `loadSiteConfigsOnce` (cached `/api/config` per base), `fetchAllServers`, `fetchServerDetail`, `fetchServerHistory`, `saveThemeOptions`.
+- **`lib/cfsmWs.ts`** — `CfsmWsManager`: one socket per base, exponential backoff, buffers `batchUpdate` and flushes at most once per second, pauses on `visibilitychange` hidden, honors `frontend_ws_timeout_minutes`. Also `mergeServerMetrics` (incremental merge + sliding latency window) and `preserveLiveLatencyWindow` (keeps WS-accumulated ping points across snapshot reloads when the backend's `show_three_net_details` is off).
+- **`lib/cfsmAdapter.ts`** — `serverToNode`, `mapHistoryToGlyphscape`, unit/currency/carrier normalization. Carrier names come from site config (`custom_ct_name` etc.).
+- **`lib/api.ts`** — `Node`/`Metrics` types and the `useCfsmNodes` hook that orchestrates snapshot load → WS start → merge → `serverToNode`, reusing unchanged `Node` objects (`reuseNodes`) to limit re-renders.
+- **`lib/config.ts`** — theme display `Config`. Effective config = `sanitizeConfig({...siteConfig.theme_options, ...localPrefs})`. Visitors' changes go to localStorage (`glyphscape:local_prefs`); when `/api/config` reports `authorization`, the settings menu can save site-wide defaults via `/api/theme_options`. Adding a setting means updating the `Config` type, `DEFAULTS`, a normalizer in `sanitizeConfig`, the `GlyphscapeThemeOptions` type, and a control in `components/SettingsMenu.tsx`.
+- **`App.tsx`** — bootstraps site configs and auth gates (`components/AuthGates.tsx`), hash routing (`#/server/<id>?tab=...`; `NodeDetail` is lazy-loaded), color mode, scene choice, filters, card/table layout. Many UI prefs live in `glyphscape:*` localStorage keys; `main.tsx` reads some of them synchronously before first paint to set `dark`/`wraith` classes.
+- **Homepage latency** (`components/CardPing.tsx`): `buildNodeProbeLines` / `alignProbeLineForBlocks` produce per-carrier lines rendered as 20-slot blocks, a mini SVG chart, or numbers (`ping_style`). With `show_three_net_details` on, the server snapshot supplies the window; otherwise the series is built only from live WS samples in memory.
+- **Header scenes** — `SceneStage` cross-fades between `Pond` (koi, `lib/pond.ts`) and `Realm` (ghost, `lib/realm.ts`), which lazily import vendored canvas engines from `src/vendor/ascii-pond` and `src/vendor/ascii-ghost` (third-party MIT code; plain JS with `.d.ts` shims — avoid editing, see `THIRD_PARTY_NOTICES.md`).
+- **Other lib modules**: `globe.ts`/`land.ts` (dot-matrix globe), `cost.ts`/`rates.ts` (CNY/USD conversion; live rates fetched from public FX sources and cached), `routeType.ts` (three-net route badges like CN2 GIA / 9929 / CMIN2 → tier), `format.ts`, `filter.ts`, `siteLogo.ts` (picks up the Worker-injected favicon/logo from the initial DOM).
+
+Path alias `@/` → `src/`.
