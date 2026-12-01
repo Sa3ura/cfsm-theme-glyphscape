@@ -122,6 +122,7 @@ export function NodeDetail({
   const [smooth, setSmooth] = useState(false)
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
   const cache = useRef<Partial<Record<TabKey, Loaded>>>({})
+  const requests = useRef(new Map<string, Promise<MappedHistory | string>>())
   const [loaded, setLoaded] = useState<Partial<Record<TabKey, Loaded>>>({})
   const [attempt, setAttempt] = useState(0)
   const [, startDrawing] = useTransition()
@@ -168,22 +169,25 @@ export function NodeDetail({
       startDrawing(() => setLoaded(next))
     }
 
-    void fetchServerHistory(node.rawId, hours, node.apiBase, turnstileEnabled, {
-      onUnauthorized,
-      onForbidden,
-    })
-      .then((res) => {
-        if (!active) return
-        if (res.error || !Array.isArray(res.data)) {
-          settle(EMPTY, res.error || tk("无法读取历史数据"))
-          return
-        }
-        settle(mapHistoryToGlyphscape(res.data, node, node.siteConfig))
+    // One response carries both tabs' series, so a request is shared by node, range
+    // and attempt: opening the other tab at the same range, or an effect re-run
+    // while it is in flight, reuses it instead of reading the history again.
+    const key = `${node.id}\0${hours}\0${attempt}`
+    let request = requests.current.get(key)
+    if (!request) {
+      request = fetchServerHistory(node.rawId, hours, node.apiBase, turnstileEnabled, {
+        onUnauthorized,
+        onForbidden,
       })
-      .catch((e: Error) => {
-        if (!active) return
-        settle(EMPTY, e.message || tk("网络异常"))
-      })
+        .then((res): MappedHistory | string =>
+          res.error || !Array.isArray(res.data)
+            ? res.error || tk("无法读取历史数据")
+            : mapHistoryToGlyphscape(res.data, node, node.siteConfig),
+        )
+        .catch((e: Error) => e.message || tk("网络异常"))
+      requests.current.set(key, request)
+    }
+    void request.then((result) => (typeof result === "string" ? settle(EMPTY, result) : settle(result)))
 
     return () => {
       active = false
