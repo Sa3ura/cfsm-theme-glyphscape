@@ -109,14 +109,13 @@ export function money(amount: number, currency: string): string {
     }
     return format.format(amount)
   } catch {
-    // Intl throws on anything but three letters, which hubs before 1.3.1 stored
-    // unchecked when written through the API.
+    // Intl throws on anything but an ISO code: a symbol with no code here (`kr`).
     return `${currency} ${amount.toFixed(2)}`.trim()
   }
 }
 
-// Hub 1.3.0 and earlier store only these names; later hubs store any other
-// length as `<n>m`.
+// Cycle names as `normalizeBillingCycle` (cfsmAdapter) leaves them; any other
+// length is `<n>m`.
 const NAMED_CYCLES: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12, biennial: 24, triennial: 36 }
 const CYCLE_WORDS: Record<number, string> = { 1: tk("月付"), 3: tk("季付"), 6: tk("半年付"), 12: tk("年付") }
 

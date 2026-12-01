@@ -237,6 +237,12 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(normalizeCurrencyCode('¥')).toBe('CNY')
     expect(normalizeCurrencyCode('$')).toBe('USD')
     expect(normalizeBillingCycle('year')).toBe('yearly')
+    // Every symbol the hub's admin panel offers with an ISO code, and its cycles.
+    expect(['¥JPY', 'HK$', 'A$', 'C$', 'S$', 'NZ$', '₩', '₹', '฿', 'R$', 'RM', 'Rp', 'zł', 'R', 'د.إ'].map(normalizeCurrencyCode))
+      .toEqual(['JPY', 'HKD', 'AUD', 'CAD', 'SGD', 'NZD', 'KRW', 'INR', 'THB', 'BRL', 'MYR', 'IDR', 'PLN', 'ZAR', 'AED'])
+    expect(['rmb', 'cnyx', 'eur', 'kr'].map(normalizeCurrencyCode)).toEqual(['CNY', 'cnyx', 'EUR', 'kr'])
+    expect(['month', 'half_year', 'two_years', 'three_years', 'four_years', 'five_years', 'once'].map(normalizeBillingCycle))
+      .toEqual(['monthly', 'semiannual', 'biennial', 'triennial', '48m', '60m', 'once'])
     expect(parseTrafficLimitBytes('1TB')).toBe(1024 ** 4)
 
     const node = serverToNode(baseServer)

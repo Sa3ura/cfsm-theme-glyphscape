@@ -32,27 +32,37 @@ export function parseTrafficLimitBytes(limitStr?: string): number {
   return num * 1024
 }
 
+// The hub stores a currency as the symbol its admin panel offers
+// (`CURRENCY_OPTIONS` in `src/utils/serverBilling.js`), not an ISO code.
+// `kr` is left as it is: the hub uses it for SEK, NOK and DKK alike.
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  '$': 'USD', '¥': 'CNY', '￥': 'CNY', '€': 'EUR', '£': 'GBP', '¥JPY': 'JPY', 'HK$': 'HKD', 'A$': 'AUD',
+  'C$': 'CAD', 'S$': 'SGD', 'NZ$': 'NZD', '₣': 'CHF', '₩': 'KRW', '₹': 'INR', '฿': 'THB', '₫': 'VND',
+  '₱': 'PHP', 'Rp': 'IDR', 'RM': 'MYR', '₺': 'TRY', '₪': 'ILS', '৳': 'BDT', '₨': 'PKR', '₮': 'MNT',
+  '₽': 'RUB', 'R$': 'BRL', 'zł': 'PLN', '₴': 'UAH', '₸': 'KZT', 'R': 'ZAR', '₦': 'NGN', 'د.إ': 'AED',
+  '﷼': 'SAR', 'Q': 'GTQ', 'NT$': 'TWD', 'TW$': 'TWD', 'RMB': 'CNY',
+}
+
+/** The hub's currency (a symbol, or an ISO code from older or hand-edited rows) as an ISO code where one is known. */
 export function normalizeCurrencyCode(raw?: string): string {
   const s = String(raw || '').trim()
   if (!s) return 'CNY'
-  if (s === '¥' || s === '￥' || /^cny|rmb$/i.test(s)) return 'CNY'
-  if (s === '$' || /^usd$/i.test(s)) return 'USD'
-  if (s === '€' || /^eur$/i.test(s)) return 'EUR'
-  if (s === '£' || /^gbp$/i.test(s)) return 'GBP'
-  if (/^hk\$/i.test(s)) return 'HKD'
-  if (/^tw\$|nt\$/i.test(s)) return 'TWD'
-  return s.toUpperCase()
+  const code = CURRENCY_SYMBOLS[s] ?? CURRENCY_SYMBOLS[s.toUpperCase()]
+  if (code) return code
+  return /^[a-z]{3}$/i.test(s) ? s.toUpperCase() : s
+}
+
+// The hub's cycles (`BILLING_CYCLES` in `src/utils/serverBilling.js`) to the
+// names `cycleMonths` and `cycle` read.
+const HUB_CYCLES: Record<string, string> = {
+  month: 'monthly', quarter: 'quarterly', half_year: 'semiannual', 'half-year': 'semiannual', year: 'yearly',
+  annual: 'yearly', two_years: 'biennial', three_years: 'triennial', four_years: '48m', five_years: '60m',
 }
 
 export function normalizeBillingCycle(raw?: string): string {
   const c = String(raw || '').trim().toLowerCase()
   if (!c) return 'monthly'
-  if (c === 'month' || c === 'monthly') return 'monthly'
-  if (c === 'quarter' || c === 'quarterly') return 'quarterly'
-  if (c === 'half_year' || c === 'half-year' || c === 'semiannual') return 'semiannual'
-  if (c === 'year' || c === 'yearly' || c === 'annual') return 'yearly'
-  if (c === 'biennial' || c === 'triennial' || c === 'once') return c
-  return c
+  return HUB_CYCLES[c] ?? c
 }
 
 export function normalizeTrafficMode(raw?: string): string {

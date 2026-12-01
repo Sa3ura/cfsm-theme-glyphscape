@@ -4,8 +4,8 @@
 
 type Priced = { price: number; currency: string; billing_cycle: string }
 
-// Hub 1.3.0 and earlier store only these names; later hubs store any other
-// length as `<n>m`.
+// Cycle names as `normalizeBillingCycle` (cfsmAdapter) leaves them; any other
+// length is `<n>m`.
 const NAMED: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12, biennial: 24, triennial: 36 }
 
 /** Months in a billing cycle: 0 for a one-off purchase, NaN for a value this theme does not know. */
