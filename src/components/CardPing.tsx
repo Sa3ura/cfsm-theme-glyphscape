@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useId, useMemo, useState } from "react"
+import { createContext, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { InIcon, OutIcon } from "@/components/icons"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
@@ -22,7 +22,7 @@ export type PingSettings = {
   style: PingStyle
   /** Resolved mode: the setting's `auto` is decided upstream from whether any node has latency. */
   emptyMode: EmptyPingMode
-  /** Lines the 占位 skeleton draws, matching how many carriers the other cards show. */
+  /** Lines the empty fill is sized to: the most any card draws (`maxProbeLines`). */
   ghostLines?: number
 }
 export const PingConfig = createContext<PingSettings>({
@@ -81,12 +81,6 @@ function probeCandidates(node: Node) {
   })
 }
 
-/** Every carrier key reported by at least one node, in backend order. */
-export function presentCarrierKeys(nodes: readonly Node[]): string[] {
-  const seen = new Set<string>()
-  for (const n of nodes) for (const c of probeCandidates(n)) seen.add(c.key)
-  return getCfsmCarriers().map((c) => c.key).filter((k) => seen.has(k))
-}
 
 /**
  * A probe filter written with the admin panel's seeded name (`电信`) still finds
@@ -95,16 +89,13 @@ export function presentCarrierKeys(nodes: readonly Node[]): string[] {
 const seededMatch = (key: string, name: string, term: string) =>
   (key === "ct" || key === "cu" || key === "cm") && carrierName(key, term) === name
 
-export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
-  const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
-  const server = node.cfsmServer
-  const rawPingWindow = Array.isArray(node.cfsmPing) ? node.cfsmPing : []
-  const pingWindow = allowWindowBlocks ? rawPingWindow : []
-  const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
-
+/**
+ * The carriers a card draws, in order: the ones `wanted` names (a comma list of
+ * names or keys), the first three when it names none of them, else up to four.
+ */
+function selectProbes(node: Node, wanted: string) {
   const candidates = probeCandidates(node)
-
-  if (!candidates.length) return []
+  if (!candidates.length) return candidates
 
   const names = wanted
     .split(/[,，\n]/)
@@ -120,6 +111,28 @@ export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
   } else {
     selected = candidates.slice(0, 4)
   }
+  return selected
+}
+
+/**
+ * The most latency lines any of `nodes` draws: what a card without latency sizes
+ * its fill to, so it lines up with the cards that have some.
+ */
+export function maxProbeLines(nodes: readonly Node[], wanted: string): number {
+  let most = 0
+  for (const n of nodes) most = Math.max(most, selectProbes(n, wanted).length)
+  return most
+}
+
+export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
+  const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
+  const server = node.cfsmServer
+  const rawPingWindow = Array.isArray(node.cfsmPing) ? node.cfsmPing : []
+  const pingWindow = allowWindowBlocks ? rawPingWindow : []
+  const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
+
+  const selected = selectProbes(node, wanted)
+  if (!selected.length) return []
 
   const routeByKey = new Map(node.routes.map((r) => [r.key, r]))
 
@@ -388,7 +401,11 @@ function SparkPingChart({
           const shownVal = activeTs !== null ? hoveredVal : line.latest
           return (
             <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")}>
-              <span className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}>
+              <span
+                className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}
+                // A badge that does not fit drops out of the grid cell whole; the route stays here.
+                data-tip={grid && line.route ? `${line.name} (${line.route.value})` : undefined}
+              >
                 {/* In the 2 × 2 grid the name itself takes the line colour, saving the dot's width. */}
                 {!grid && <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
                 <ProbeLabel line={line} grid={grid} color={grid ? color : undefined} />
@@ -722,7 +739,7 @@ const GhostBlocks = ({ className }: { className: string }) => (
  * Placeholder for a card with no latency probes: an empty outline of the latency
  * block in the current style and layout, so it lines up with its neighbours.
  */
-function PingSkeleton({ lines, style, layout }: { lines: number; style: PingStyle; layout: PingLayout }) {
+function PingSkeleton({ lines, style, layout, routes }: { lines: number; style: PingStyle; layout: PingLayout; routes?: ReactNode }) {
   const grid = layout === "grid" && lines > 1
   const rows = Array.from({ length: lines }, (_, i) => i)
   const leaderRow = (i: number) => (
@@ -779,10 +796,12 @@ function PingSkeleton({ lines, style, layout }: { lines: number; style: PingStyl
   return (
     <div className="relative pt-1 text-xs select-none">
       <div aria-hidden className="opacity-70">{body}</div>
-      <div className="absolute inset-0 flex items-center justify-center">
+      {/* The route badges sit here too, under the notice, so they add no height above the outline. */}
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
         <span className="rounded-full border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground shadow-xs">
           {t("未配置三网监测")}
         </span>
+        {routes && <div className="flex max-w-full justify-center rounded-md bg-card/90 px-1 py-0.5">{routes}</div>}
       </div>
     </div>
   )
@@ -797,17 +816,27 @@ function EmptyPingSlot({ node, mode, ghostLines, style, layout }: {
   layout: PingLayout
 }) {
   const routes = node.routes.length > 0 ? <RouteStrip routes={node.routes} compact /> : null
+  // The strip above the traffic fill comes out of the fill's height, so the card
+  // still ends level with neighbours whose routes sit inside their latency rows.
+  const stripRef = useRef<HTMLDivElement>(null)
+  const [stripH, setStripH] = useState(0)
+  useLayoutEffect(() => {
+    const el = stripRef.current
+    setStripH(el ? el.offsetHeight + 4 : 0) // + mb-1
+  }, [node.routes, mode])
   if (mode === "compact") {
     return routes && <div className="mt-3 border-t pt-2.5">{routes}</div>
   }
   return (
     // Same top padding as the latency block (pt-2 here, pt-1 inside), so both start level.
     <div className="mt-3 flex flex-1 flex-col border-t pt-2">
-      {routes && <div className="mb-1 pt-0.5">{routes}</div>}
       {mode === "info" ? (
-        <TrafficFill node={node} height={pingBlockHeight(style, layout, ghostLines)} />
+        <>
+          {routes && <div ref={stripRef} className="mb-1 pt-0.5">{routes}</div>}
+          <TrafficFill node={node} height={Math.max(ROW_H * 2, pingBlockHeight(style, layout, ghostLines) - stripH)} />
+        </>
       ) : (
-        <PingSkeleton lines={ghostLines} style={style} layout={layout} />
+        <PingSkeleton lines={ghostLines} style={style} layout={layout} routes={routes} />
       )}
     </div>
   )

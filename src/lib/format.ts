@@ -147,6 +147,14 @@ const MDHHMM = new Intl.DateTimeFormat("zh-CN", {
 
 const MMDD = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit" })
 
+const YMDHHMM = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+})
+
 /**
  * Axis ticks for a window `hours` wide. Beyond a day a bare "14:00" recurs each
  * midnight and the axis no longer indicates which day it refers to.
@@ -167,9 +175,11 @@ export function tickClock(ticks: number[], hours: number): (ms: number) => strin
   return ticks.length > 0 && ticks.every(midnight) ? MMDD.format : clockFor(hours)
 }
 
-/** A past moment as a clock: the time alone today, the date with it before. */
-export function seenAt(ms: number): string {
-  return new Date(ms).toDateString() === new Date().toDateString() ? HHMM.format(ms) : MDHHMM.format(ms)
+/** A past moment as a clock: the time alone today, the date with it before, and the year too before this one. */
+export function seenAt(ms: number, now = Date.now()): string {
+  const [then, today] = [new Date(ms), new Date(now)]
+  if (then.toDateString() === today.toDateString()) return HHMM.format(ms)
+  return then.getFullYear() === today.getFullYear() ? MDHHMM.format(ms) : YMDHHMM.format(ms)
 }
 
 // Round chart windows, in hours: up to a week they are drawn from minute rows,

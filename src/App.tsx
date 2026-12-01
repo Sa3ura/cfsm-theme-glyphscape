@@ -1,7 +1,7 @@
 import { lazy, startTransition, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { PrivateAuthGate, TurnstileGate, WsTimeoutModal } from "@/components/AuthGates"
-import { PingConfig, presentCarrierKeys, usePingRanks } from "@/components/CardPing"
+import { maxProbeLines, PingConfig, usePingRanks } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
 import { Hero } from "@/components/Hero"
@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useCfsmNodes } from "@/lib/api"
 import { loadSiteConfigsOnce, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
-import { t, useLanguage } from "@/lib/i18n"
+import { t, tk, useLanguage } from "@/lib/i18n"
 import {
   clearLocalPrefs,
   DEFAULTS,
@@ -296,7 +296,7 @@ export default function App() {
     const primary = entries.find((e) => e.config)?.config ?? null
     if (!primary) {
       const errEntry = entries.find((e) => e.error)
-      setConfigError(errEntry?.error || t("无法连接到 CF-Server-Monitor 后端"))
+      setConfigError(errEntry?.error || tk("无法连接到 CF-Server-Monitor 后端"))
       return
     }
     setConfigError(null)
@@ -319,7 +319,7 @@ export default function App() {
       const entries = await loadSiteConfigsOnce()
       applySiteEntries(entries)
     } catch (err) {
-      setConfigError(err instanceof Error ? err.message : t("加载站点配置失败"))
+      setConfigError(err instanceof Error ? err.message : tk("加载站点配置失败"))
     } finally {
       setConfigLoading(false)
     }
@@ -346,7 +346,7 @@ export default function App() {
   )
   // Follows the admin panel's language. Hero and the list are keyed on it so their
   // memoised components re-read `t`; everything else re-renders with App.
-  const { lang, pref: langPref, choose: chooseLang } = useLanguage(primaryConfig?.default_language)
+  const { lang, pref: langPref, foreign: langForeign, choose: chooseLang } = useLanguage(primaryConfig?.default_language)
   const authorized = useMemo(
     () => sites.some((e) => Boolean(e.config?.authorization)),
     [sites],
@@ -386,6 +386,7 @@ export default function App() {
     onAuthError: handleUnauthorized,
     onTurnstileError: handleForbidden,
     onWsTimeout: handleWsTimeout,
+    lang,
   })
 
   const [dark, themeChoice, pickTheme] = useTheme(config.color_mode)
@@ -452,10 +453,9 @@ export default function App() {
 
   const rates = useRates(!configLoading && config.live_rates)
 
-  // How many carriers any node reports. Keyed on the joined keys so the 1 s WS
-  // refresh of `nodes` does not recompute the ping settings every second.
-  const carrierKeys = useMemo(() => presentCarrierKeys(nodes ?? []).join(","), [nodes])
-  const carrierCount = carrierKeys ? carrierKeys.split(",").length : 0
+  // The most latency lines any card draws (after the probe filter). A number, so the
+  // 1 s WS refresh of `nodes` leaves the ping settings below alone unless it moves.
+  const probeLines = useMemo(() => maxProbeLines(nodes ?? [], config.ping_probes), [nodes, config.ping_probes])
 
   const pingSettings = useMemo(
     () => ({
@@ -467,11 +467,11 @@ export default function App() {
       // `auto` only fills the slot when some card actually has latency to line up with.
       emptyMode:
         config.empty_ping_mode === "auto"
-          ? carrierCount > 0 ? "info" as const : "compact" as const
+          ? probeLines > 0 ? "info" as const : "compact" as const
           : config.empty_ping_mode,
-      ghostLines: Math.min(4, carrierCount) || 3,
+      ghostLines: probeLines || 3,
     }),
-    [config.show_ping, config.ping_probes, config.ping_layout, config.ping_style, config.empty_ping_mode, carrierCount, primaryConfig?.latency_window?.hours],
+    [config.show_ping, config.ping_probes, config.ping_layout, config.ping_style, config.empty_ping_mode, probeLines, primaryConfig?.latency_window?.hours],
   )
 
   const [filters, setFilters] = useState<Filters>(() => {
@@ -540,9 +540,9 @@ export default function App() {
             : entry,
         ),
       )
-      return { ok: true, message: t("已保存至服务端") }
+      return { ok: true, message: tk("已保存至服务端") }
     }
-    return { ok: false, message: res.error || t("保存失败（需要管理员权限）") }
+    return { ok: false, message: res.error || tk("保存失败（需要管理员权限）") }
   }, [config, primaryConfig])
 
   const handleResetLocalConfig = useCallback(() => {
@@ -568,7 +568,7 @@ export default function App() {
     return (
       <div className="relative isolate grid min-h-svh place-items-center p-6">
         <EmptyState alert title={t("状态页加载失败")} action={{ label: t("重试"), onClick: () => void initConfigs() }}>
-          {configError}
+          {t(configError)}
         </EmptyState>
       </div>
     )
@@ -652,6 +652,7 @@ export default function App() {
                   onSaveServer={handleSaveServerConfig}
                   onResetLocal={handleResetLocalConfig}
                   lang={langPref}
+                  langForeign={langForeign}
                   onLang={chooseLang}
                 />
               )}
@@ -704,7 +705,7 @@ export default function App() {
             />
           ) : (
             <>
-              {error && <p className="text-sm text-destructive">{error}</p>}
+              {error && <p className="text-sm text-destructive">{t(error)}</p>}
 
               {open !== null ? (
                 !nodes ? (

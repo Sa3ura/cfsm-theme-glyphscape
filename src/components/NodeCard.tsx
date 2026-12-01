@@ -1,4 +1,4 @@
-import { memo, type CSSProperties } from "react"
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react"
 import { BackIcon, InIcon, OutIcon, TagIcon } from "@/components/icons"
 import {
   siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siLinux, siOpensuse, siRedhat,
@@ -96,7 +96,16 @@ const StatusBadge = memo(function StatusBadge({ word, label, full, tone }: { wor
  * the text stands clear of the blur beneath it.
  */
 function OfflineVeil({ node }: { node: Node }) {
-  const down = sinceSeen(node)
+  // `sinceSeen` is counted when the node is mapped, which happens only when some
+  // server pushes an update: with every node down, nothing would. So count on
+  // from when this node arrived, re-rendering as each minute turns over.
+  const since = useMemo(() => ({ down: sinceSeen(node), at: Date.now() }), [node])
+  const [now, setNow] = useState(since.at)
+  const down = since.down + Math.max(0, now - since.at) / 1000
+  useEffect(() => {
+    const timer = setTimeout(() => setNow(Date.now()), 60_000 - ((down * 1000) % 60_000) + 50)
+    return () => clearTimeout(timer)
+  }, [down])
   return (
     <div className="absolute inset-0 flex items-center justify-center">
       <div className="flex flex-col items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--offline-card)_72%,transparent)] px-5 py-2.5 text-center shadow-[0_0_24px_16px_color-mix(in_srgb,var(--offline-card)_72%,transparent)]">
@@ -290,10 +299,9 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
       {deployed(node) ? (
         <div className="flex flex-1 flex-col">
           <div className="relative flex flex-1 flex-col">
-          <div
-            aria-hidden={offline || undefined}
-            className={cn("flex flex-1 flex-col", offline && "pointer-events-none blur-[4px] grayscale opacity-45 select-none")}
-          >
+          {/* inert: out of the tab order, the pointer and the accessibility tree at once,
+              so the latency block's own button cannot be reached under the blur. */}
+          <div inert={offline} className={cn("flex flex-1 flex-col", offline && "blur-[4px] grayscale opacity-45 select-none")}>
           <div className="mt-4 mb-4 grid grid-cols-2 gap-x-4 gap-y-4">
             <Meter
               label={t("CPU {n} 核", { n: node.cpu_cores })}

@@ -101,6 +101,11 @@ function readPref(): string | null {
  * `language_preference` across tabs (the `storage` event), and `choose` writes
  * that same key, so a switch here carries over to the admin panel. `null`
  * clears it, back to the site's default.
+ *
+ * `pref` is the choice to highlight: only a language this theme has a table for.
+ * An admin-panel language it shows as English (ja, fr…) highlights nothing, so
+ * the picker does not claim EN was chosen and only a deliberate pick replaces
+ * it; re-picking the highlighted choice writes nothing.
  */
 export function useLanguage(siteDefault: unknown) {
   const [pref, setPref] = useState<string | null>(readPref)
@@ -114,7 +119,14 @@ export function useLanguage(siteDefault: unknown) {
   const lang = resolveLang(pref, siteDefault)
   // Before the children render, so their `t` calls read the new language.
   if (current !== lang) setLang(lang)
+  const shown = knownLang(pref)
+  const exact = shown && String(pref).trim().toLowerCase() === shown.toLowerCase() ? shown : null
+  /** The preference is an admin-panel language shown here as English. */
+  const foreign = shown !== null && !exact
   const choose = useCallback((next: Lang | null) => {
+    // Re-picking the highlighted choice changes nothing. With a foreign preference
+    // nothing is highlighted, so any pick, 跟随站点 included, is a real change.
+    if (!foreign && next === exact) return
     try {
       if (next) localStorage.setItem(LANG_PREF_KEY, next)
       else localStorage.removeItem(LANG_PREF_KEY)
@@ -122,6 +134,6 @@ export function useLanguage(siteDefault: unknown) {
       // storage blocked: the choice still applies to this page
     }
     setPref(next)
-  }, [])
-  return { lang, pref: knownLang(pref), choose }
+  }, [exact, foreign])
+  return { lang, pref: exact, foreign, choose }
 }

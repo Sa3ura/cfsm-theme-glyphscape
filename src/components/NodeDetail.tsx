@@ -175,14 +175,14 @@ export function NodeDetail({
       .then((res) => {
         if (!active) return
         if (res.error || !Array.isArray(res.data)) {
-          settle(EMPTY, res.error || t("无法读取历史数据"))
+          settle(EMPTY, res.error || tk("无法读取历史数据"))
           return
         }
         settle(mapHistoryToGlyphscape(res.data, node, node.siteConfig))
       })
       .catch((e: Error) => {
         if (!active) return
-        settle(EMPTY, e.message || t("网络异常"))
+        settle(EMPTY, e.message || tk("网络异常"))
       })
 
     return () => {
@@ -634,7 +634,7 @@ export function NodeDetail({
             <div aria-busy={dim} className={`transition-opacity duration-300 ${dim ? "opacity-60" : ""}`}>
               {failed ? (
                 <Placeholder className={LATENCY_HEIGHT} tone="error">
-                  <span>{t("读取历史数据失败：")}{failed}</span>
+                  <span>{t("读取历史数据失败：")}{t(failed)}</span>
                   <button
                     type="button"
                     className={`rounded-md border px-2.5 py-1 text-xs text-foreground hover:bg-muted ${RING}`}

@@ -53,7 +53,8 @@ function Segmented<T extends string>({
   onChange: (value: T) => void
   stack?: boolean
 }) {
-  const index = Math.max(0, items.findIndex(([v]) => v === value))
+  // A value none of the items holds highlights nothing.
+  const index = items.findIndex(([v]) => v === value)
   return (
     <div className={stack ? "space-y-1.5" : "flex items-center justify-between gap-2"}>
       <span className={cn("text-muted-foreground", stack ? "block" : "min-w-0 truncate")}>{label}</span>
@@ -64,8 +65,8 @@ function Segmented<T extends string>({
       >
         <span
           aria-hidden
-          className="settings-thumb absolute top-0.5 bottom-0.5 left-0.5 rounded bg-card shadow-xs"
-          style={{ width: `calc((100% - 0.25rem) / ${items.length})`, transform: `translateX(${index * 100}%)` }}
+          className={cn("settings-thumb absolute top-0.5 bottom-0.5 left-0.5 rounded bg-card shadow-xs", index < 0 && "opacity-0")}
+          style={{ width: `calc((100% - 0.25rem) / ${items.length})`, transform: `translateX(${Math.max(0, index) * 100}%)` }}
         />
         {items.map(([val, lbl]) => (
           <button
@@ -114,6 +115,7 @@ export function SettingsMenu({
   onSaveServer,
   onResetLocal,
   lang,
+  langForeign = false,
   onLang,
 }: {
   config: Config
@@ -123,6 +125,8 @@ export function SettingsMenu({
   onResetLocal: () => void
   /** The visitor's own language choice (`language_preference`), null when following the site. */
   lang: Lang | null
+  /** The visitor's language is one the admin panel has and this theme shows as English: no choice is highlighted. */
+  langForeign?: boolean
   onLang: (lang: Lang | null) => void
 }) {
   // "closing" keeps the panel mounted while it plays its way out.
@@ -213,7 +217,7 @@ export function SettingsMenu({
                 type="button"
                 onClick={() => {
                   onResetLocal()
-                  setNotice(t("已恢复服务端默认设置"))
+                  setNotice(tk("已恢复服务端默认设置"))
                 }}
                 className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
               >
@@ -227,7 +231,7 @@ export function SettingsMenu({
               <Segmented
                 stack
                 label={t("界面语言")}
-                value={lang ?? "site"}
+                value={(langForeign ? "" : (lang ?? "site")) as Lang | "site"}
                 items={[["site", t("跟随站点")], ...LANGS.map((code) => [code, LANG_LABELS[code]] as const)]}
                 onChange={(val) => onLang(val === "site" ? null : val)}
               />
@@ -327,7 +331,7 @@ export function SettingsMenu({
 
           {notice && (
             <p key={notice} className="settings-notice mt-2 text-center text-[11px] text-muted-foreground">
-              {notice}
+              {t(notice)}
             </p>
           )}
         </div>

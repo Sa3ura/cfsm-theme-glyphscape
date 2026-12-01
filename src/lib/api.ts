@@ -12,7 +12,7 @@ import type { SiteConfigEntry } from './cfsmApi'
 import { fetchAllServers, fetchServerDetail } from './cfsmApi'
 import { CfsmWsManager, mergeServerMetrics, preserveLiveLatencyWindow } from './cfsmWs'
 import { serverToNode } from './cfsmAdapter'
-import { t } from './i18n'
+import { tk } from './i18n'
 import type { RouteEntry } from './routeType'
 
 export type Metrics = {
@@ -207,6 +207,8 @@ export interface UseCfsmNodesParams {
   onAuthError: (baseUrl: string) => void
   onTurnstileError: (baseUrl: string) => void
   onWsTimeout: () => void
+  /** The UI language: nodes carry carrier names in it (route labels), so a switch re-maps them. */
+  lang?: string
 }
 
 export function useCfsmNodes({
@@ -217,9 +219,11 @@ export function useCfsmNodes({
   wsPausedByTimeout,
   onAuthError,
   onTurnstileError,
-  onWsTimeout
+  onWsTimeout,
+  lang
 }: UseCfsmNodesParams) {
   const [nodes, setNodes] = useState<Node[] | null>(null)
+  /** A message key or the server's own text: render it through `t`. */
   const [error, setError] = useState<string | null>(null)
   const [wsConnected, setWsConnected] = useState(false)
 
@@ -246,6 +250,16 @@ export function useCfsmNodes({
     setNodes(reused)
   }, [primaryConfig])
 
+  // Route labels are translated as servers are mapped (`extractServerRoutes`), and
+  // mapping otherwise waits for the next WS push, which may never come with every
+  // node down or the socket paused: map the servers already held again.
+  const mappedLang = useRef(lang)
+  useEffect(() => {
+    if (mappedLang.current === lang) return
+    mappedLang.current = lang
+    if (serversRef.current.length) commitServers(serversRef.current)
+  }, [lang, commitServers])
+
   const loadSnapshot = useCallback(async () => {
     if (!ready) return null
     const turnstileEnabled = Boolean(primaryConfig?.turnstile_enabled)
@@ -256,7 +270,7 @@ export function useCfsmNodes({
     const firstErr = perBase.find((r) => !r.data && r.error)
     if (servers.length === 0 && firstErr) {
       if (firstErr.status !== 401 && firstErr.status !== 403) {
-        setError(firstErr.corsError ? t('跨域请求被拒绝，请在 Worker 配置 CORS_ALLOWED_ORIGINS') : firstErr.error || t('加载节点列表失败'))
+        setError(firstErr.corsError ? tk('跨域请求被拒绝，请在 Worker 配置 CORS_ALLOWED_ORIGINS') : firstErr.error || tk('加载节点列表失败'))
       }
       return null
     }

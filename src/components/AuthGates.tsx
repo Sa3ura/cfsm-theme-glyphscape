@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Card } from "@/components/ui/card"
 import { DoorIcon, RippleIcon } from "@/components/icons"
 import { getAdminEntryUrl } from "@/lib/cfsmConfig"
-import { t } from "@/lib/i18n"
+import { t, tk } from "@/lib/i18n"
 
 declare global {
   interface Window {
@@ -57,7 +57,7 @@ export function TurnstileGate({
     let widgetId: string | undefined
     let active = true
     if (!siteKey) {
-      setErrorMsg(t("未配置 Turnstile Site Key"))
+      setErrorMsg(tk("未配置 Turnstile Site Key"))
       return
     }
     loadTurnstileScript()
@@ -70,12 +70,12 @@ export function TurnstileGate({
             void onVerified(token)
           },
           "error-callback": () => {
-            if (active) setErrorMsg(t("人机验证加载失败，请刷新重试。"))
+            if (active) setErrorMsg(tk("人机验证加载失败，请刷新重试。"))
           },
         })
       })
       .catch(() => {
-        if (active) setErrorMsg(t("无法加载 Cloudflare Turnstile 验证脚本。"))
+        if (active) setErrorMsg(tk("无法加载 Cloudflare Turnstile 验证脚本。"))
       })
 
     return () => {
@@ -99,7 +99,7 @@ export function TurnstileGate({
         <h2 className="text-base font-medium">{t("安全校验")}</h2>
         <p className="text-sm text-muted-foreground">{t("请完成人机验证以继续访问监控状态页。")}</p>
         <div ref={containerRef} className="flex justify-center py-2" />
-        {errorMsg && <p className="text-xs text-destructive">{errorMsg}</p>}
+        {errorMsg && <p className="text-xs text-destructive">{t(errorMsg)}</p>}
       </Card>
     </div>
   )

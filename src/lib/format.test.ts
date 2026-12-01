@@ -1,7 +1,7 @@
 import { test } from "vitest"
 import {
   axisBytes, axisTop, bytes, cpuName, cycle, daysUntil, despike, money, osName, pair, pct, percent, quarters,
-  RATE_FLOOR, rateAxis, sinceSeen, tickClock, timeTicks, uptime, windows, withGaps,
+  RATE_FLOOR, rateAxis, seenAt, sinceSeen, tickClock, timeTicks, uptime, windows, withGaps,
 } from "./format.ts"
 
 test("formatting and axis calculation helpers", () => {
@@ -134,6 +134,14 @@ eq(RATE_FLOOR, 1024, "底是 1 KB/s")
   eq(hours(92), [1, 6, 24, 168, 720, 2208], "紧挨保留期的整档位不单列")
   eq(hours(8), [1, 6, 24, 192], "8 天不再并列 7 天")
   eq(windows(1).map((w) => w.label), ["1 小时", "6 小时", "1 天"], "一天")
+}
+
+// seenAt: the clock today, the date before, the year before this one.
+{
+  const now = new Date(2026, 11, 1, 17, 30).getTime()
+  eq(seenAt(new Date(2026, 11, 1, 16, 52).getTime(), now), "16:52", "今天只写时刻")
+  eq(seenAt(new Date(2026, 10, 28, 15, 18).getTime(), now), "11/28 15:18", "今年写月日")
+  eq(seenAt(new Date(2025, 10, 28, 15, 18).getTime(), now), "2025/11/28 15:18", "往年带上年份")
 }
 
 // sinceSeen: the hub's count wins, null included; only its absence falls back to the browser's.

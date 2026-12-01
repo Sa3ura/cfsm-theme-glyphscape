@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { alignProbeLineForBlocks, buildNodeProbeLines, trafficPaths } from '@/components/CardPing'
+import { alignProbeLineForBlocks, buildNodeProbeLines, maxProbeLines, trafficPaths } from '@/components/CardPing'
 import { evenGrain, nodeThroughput, sample, SPEED_GAP, speedHistory } from '@/lib/api'
 import {
   mapHistoryToGlyphscape,
@@ -464,6 +464,10 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
   it('caps a card at four carriers in backend order and sanitizes ping_layout', () => {
     const fiveProbes = serverToNode({ ...baseServer, ping_cm: 60, ping_node_1: 12 })
     expect(buildNodeProbeLines(fiveProbes, '').map((l) => l.key)).toEqual(['ct', 'cu', 'cm', 'bd'])
+    // The empty fill is sized to the lines a card draws, after the probe filter.
+    expect(maxProbeLines([fiveProbes], '')).toBe(4)
+    expect(maxProbeLines([fiveProbes], '电信,联通')).toBe(2)
+    expect(maxProbeLines([fiveProbes], 'nope')).toBe(3)
 
     expect(sanitizeConfig({ ping_layout: 'grid' }).ping_layout).toBe('grid')
     expect(sanitizeConfig({ ping_layout: 'columns' }).ping_layout).toBe('rows')
