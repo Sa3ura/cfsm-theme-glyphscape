@@ -286,13 +286,16 @@ export function useCfsmNodes({
     if (!wsManagerRef.current) {
       wsManagerRef.current = new CfsmWsManager({
         onBatchFlush: (baseUrl, latestByServerId) => {
+          // Pushes are live (the hub sends no backlog over the socket), so a flush
+          // marks its servers as heard from now, within the 1 s throttle.
+          const receivedAt = Date.now()
           let changed = false
           const updated = serversRef.current.map((s) => {
             if ((s._apiBase || '') !== baseUrl) return s
             const patch = latestByServerId.get(s.id)
             if (!patch) return s
             changed = true
-            return mergeServerMetrics(s, patch)
+            return mergeServerMetrics(s, patch, receivedAt)
           })
           if (changed) commitServers(updated)
         },

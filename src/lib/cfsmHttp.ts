@@ -1,3 +1,5 @@
+import { isSameOrigin } from './cfsmConfig'
+
 export const STORAGE_KEYS = {
   JWT_TOKEN: 'jwt_token',
   TURNSTILE_TOKEN: 'turnstile_token',
@@ -93,7 +95,11 @@ export function setTurnstileVerified(verifiedToken: string) {
   }
 }
 
-export function buildHeaders(options: RequestOptions = {}): Record<string, string> {
+/**
+ * Request headers. No Content-Type unless there is a body (`withBody`): on a GET
+ * it would make every cross-origin request non-simple and cost a CORS preflight.
+ */
+export function buildHeaders(options: RequestOptions = {}, withBody = false): Record<string, string> {
   const {
     includeAuth = true,
     includeTurnstile = true,
@@ -101,9 +107,7 @@ export function buildHeaders(options: RequestOptions = {}): Record<string, strin
     includeTurnstileVerified = includeTurnstile
   } = options
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json'
-  }
+  const headers: Record<string, string> = withBody ? { 'Content-Type': 'application/json' } : {}
 
   if (includeAuth) {
     const jwt = getJwtToken()
@@ -179,7 +183,7 @@ export async function httpRequest<T = unknown>(
   body?: unknown,
   options: RequestOptions = {}
 ): Promise<HttpResponse<T>> {
-  const headers = buildHeaders(options)
+  const headers = buildHeaders(options, body !== undefined)
   const controller = options.timeoutMs ? new AbortController() : null
   const timer = controller && options.timeoutMs ? setTimeout(() => controller.abort(), options.timeoutMs) : null
 
@@ -197,7 +201,10 @@ export async function httpRequest<T = unknown>(
       return { error: 'timeout', status: 0, baseUrl, timeout: true }
     }
     const msg = err instanceof Error ? err.message : 'Network error'
-    const isCors = /failed to fetch|networkerror|cors/i.test(msg)
+    // A fetch that fails outright looks the same whether CORS refused it or the
+    // network is down; only a cross-origin request while online can be CORS.
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false
+    const isCors = online && !isSameOrigin(baseUrl) && /failed to fetch|networkerror|load failed|cors/i.test(msg)
     return { error: msg, status: 0, baseUrl, corsError: isCors }
   } finally {
     if (timer) clearTimeout(timer)

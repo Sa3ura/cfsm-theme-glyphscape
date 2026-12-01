@@ -128,8 +128,13 @@ export function preserveLiveLatencyWindow(prev: Server | undefined, fresh: Serve
  * High-frequency WS samples only contain CPU/RAM/Swap/Network; report-level fields
  * (disk, gpu_info, ping_*, loss_*, processes, etc.) only arrive on the last sample.
  * Merge known fields over existing server object without clearing missing fields.
+ *
+ * `receivedAt` (a live WS push) becomes `last_updated`, as the hub's own frontend
+ * does: a sample's `last_updated` is the agent's clock, and an agent running five
+ * minutes slow would otherwise read offline while it streams. The sample's own
+ * time still places its latency point.
  */
-export function mergeServerMetrics(existing: Server, sampleData: Partial<Server> | undefined): Server {
+export function mergeServerMetrics(existing: Server, sampleData: Partial<Server> | undefined, receivedAt?: number): Server {
   if (!sampleData || typeof sampleData !== 'object') return existing
   const next: Server = { ...existing }
   for (const [key, value] of Object.entries(sampleData)) {
@@ -140,10 +145,14 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
       ;(next as unknown as Record<string, unknown>)[key] = value
     }
   }
-  if (!next.last_updated && sampleData.timestamp) {
-    next.last_updated = sampleData.timestamp
-  }
   const ts = normalizeTsMs(sampleData.timestamp || sampleData.last_updated) || Date.now()
+  if (receivedAt) {
+    next.last_updated = receivedAt
+  } else if (next.last_updated) {
+    next.last_updated = normalizeTsMs(next.last_updated)
+  } else if (sampleData.timestamp) {
+    next.last_updated = normalizeTsMs(sampleData.timestamp)
+  }
   if (!Array.isArray(sampleData.ping)) {
     next.ping = appendMetricWindowPoint(existing, sampleData, ts, 'ping', 'pingField')
   }

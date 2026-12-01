@@ -209,6 +209,16 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(merged.ram_total).toBe(2048)
     expect(merged.disk_total).toBe(40960)
     expect(merged.ping?.at(-1)?.ct).toBe(38)
+
+    // A live push counts from when it arrived: the agent's own clock, here six
+    // minutes slow, must not mark a streaming node offline.
+    const slowAgent = Date.now() - 6 * 60_000
+    const pushed = mergeServerMetrics(baseServer, { cpu: 12, ping_ct: 40, last_updated: slowAgent, timestamp: slowAgent }, Date.now())
+    expect(serverToNode(pushed).online).toBe(true)
+    expect(pushed.ping?.at(-1)?.ts).toBe(slowAgent)
+    // Without a receive time (a /api/server detail merge) a second-precision stamp is read as seconds.
+    const secs = mergeServerMetrics({ ...baseServer, last_updated: 0 }, { timestamp: Math.floor(Date.now() / 1000) })
+    expect(Math.abs(secs.last_updated - Date.now())).toBeLessThan(2000)
   })
 
   it('enforces allowed /api/history/all hours whitelist', async () => {

@@ -52,6 +52,10 @@ export function TurnstileGate({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  // Read when the widget is drawn, not a reason to draw it again: a colour-mode
+  // switch (or the OS turning dark) would throw away a challenge half solved.
+  const darkRef = useRef(dark)
+  darkRef.current = dark
 
   useEffect(() => {
     let widgetId: string | undefined
@@ -65,7 +69,7 @@ export function TurnstileGate({
         if (!active || !containerRef.current || !window.turnstile) return
         widgetId = window.turnstile.render(containerRef.current, {
           sitekey: siteKey,
-          theme: dark ? "dark" : "light",
+          theme: darkRef.current ? "dark" : "light",
           callback: (token) => {
             void onVerified(token)
           },
@@ -88,7 +92,7 @@ export function TurnstileGate({
         }
       }
     }
-  }, [siteKey, dark, onVerified])
+  }, [siteKey, onVerified])
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-4">
