@@ -1,4 +1,4 @@
-import { getLang, type Lang } from "./i18n"
+import { getLang, t, tk, type Lang } from "./i18n"
 
 /**
  * Where a country's marker sits on the globe: latitude and longitude of its
@@ -72,8 +72,13 @@ export function placeOf(code: string): [number, number] | undefined {
 const NAMES = new Map<Lang, Intl.DisplayNames | null>()
 const LOCALE: Record<Lang, string> = { zh: "zh-CN", "zh-TW": "zh-TW", en: "en" }
 
+/** Region names this theme words itself rather than taking the browser's. */
+const OWN_NAMES: Record<string, string> = { TW: tk("中国台湾") }
+
 /** The country's name in the UI language, or the code itself where the browser has none. */
 export function countryName(code: string): string {
+  const own = OWN_NAMES[code.toUpperCase()]
+  if (own) return t(own)
   const lang = getLang()
   let names = NAMES.get(lang)
   if (names === undefined) {

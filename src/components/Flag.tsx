@@ -2,10 +2,16 @@ import { useState } from "react"
 import { cn } from "@/lib/utils"
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 
+/** The flag file for a region code, as the hub's own `getFlagRegionCode` picks it: TW shows the CN flag. */
+export function flagFile(code: string): string {
+  const clean = String(code || "").trim().toLowerCase()
+  return clean === "tw" ? "cn" : clean
+}
+
 /** Country flag served from CF-Server-Monitor `/flags/{code}.svg`, hidden cleanly if missing. */
 export function Flag({ code, apiBase, className }: { code: string; apiBase?: string; className?: string }) {
   const [failed, setFailed] = useState(false)
-  const clean = String(code || "").trim().toLowerCase()
+  const clean = flagFile(code)
   if (!clean || failed) return null
   const src = getPublicAssetUrl(`flags/${encodeURIComponent(clean)}.svg`, apiBase)
   return (

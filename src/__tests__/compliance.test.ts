@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { alignProbeLineForBlocks, buildNodeProbeLines, maxProbeLines, trafficPaths } from '@/components/CardPing'
+import { flagFile } from '@/components/Flag'
+import { countryName } from '@/lib/countries'
 import { evenGrain, nodeThroughput, sample, SPEED_GAP, speedHistory } from '@/lib/api'
 import {
+  getCfsmCarriers,
+  getMonthlyTrafficUsed,
   mapHistoryToGlyphscape,
   normalizeBillingCycle,
   normalizeCurrencyCode,
+  normalizeTrafficMode,
   parseTrafficLimitBytes,
   serverToNode
 } from '@/lib/cfsmAdapter'
@@ -219,6 +224,42 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     // Without a receive time (a /api/server detail merge) a second-precision stamp is read as seconds.
     const secs = mergeServerMetrics({ ...baseServer, last_updated: 0 }, { timestamp: Math.floor(Date.now() / 1000) })
     expect(Math.abs(secs.last_updated - Date.now())).toBeLessThan(2000)
+
+    // `/api/server` brings a `sysConfig` of its own holding only long_history_points.
+    const site = { ...baseServer, sysConfig: { show_price: false, show_tf: false } }
+    const detailed = mergeServerMetrics(site, { sysConfig: { long_history_points: 600 }, latestReportUpdates: [] } as Partial<typeof baseServer>)
+    expect(detailed.sysConfig).toEqual({ show_price: false, show_tf: false, long_history_points: 600 })
+    expect('latestReportUpdates' in detailed).toBe(false)
+
+    // A report-level sample without `disk` means the disk I/O stopped; a high-frequency one says nothing about it.
+    const io = { read_bps: 10, write_bps: 0, read_iops: 1, write_iops: 0, await_ms: 0, util: 1 }
+    const withIo = { ...baseServer, disk: io }
+    expect(mergeServerMetrics(withIo, { cpu: 5 }, Date.now()).disk).toEqual(io)
+    expect(mergeServerMetrics(withIo, { cpu: 5, disk_used: 100 }, Date.now()).disk).toBeUndefined()
+  })
+
+  it('reads the hub traffic modes, unset prices and default probe node names', () => {
+    expect(['total', 'ul', 'dl', 'max'].map(normalizeTrafficMode)).toEqual(['sum', 'up', 'down', 'max'])
+    const traffic = { net_rx_monthly: 100, net_tx_monthly: 30 }
+    expect(getMonthlyTrafficUsed({ ...traffic, traffic_calc_type: 'ul' })).toBe(30)
+    expect(getMonthlyTrafficUsed({ ...traffic, traffic_calc_type: 'dl' })).toBe(100)
+    expect(getMonthlyTrafficUsed({ ...traffic, traffic_calc_type: 'total' })).toBe(130)
+
+    const priced = (price: string) => {
+      const node = serverToNode({ ...baseServer, price })
+      return [node.priced, node.price]
+    }
+    expect(['', 'abc', '-5', '-1', '0.00', '12.50'].map(priced)).toEqual([
+      [false, 0], [false, 0], [false, 0], [true, 0], [true, 0], [true, 12.5],
+    ])
+
+    const names = getCfsmCarriers({ node_1_name: 'Node 1', node_2_name: 'Osaka' }).map((c) => c.name)
+    expect(names.slice(4)).toEqual(['节点 1', 'Osaka', '节点 3', '节点 4'])
+
+    // TW: the CN flag, as the hub's own frontend shows it, and the theme's own name.
+    expect(['TW', 'tw', 'HK', 'JP'].map(flagFile)).toEqual(['cn', 'cn', 'hk', 'jp'])
+    expect(countryName('TW')).toBe('中国台湾')
+    expect(countryName('tw')).toBe('中国台湾')
   })
 
   it('enforces allowed /api/history/all hours whitelist', async () => {

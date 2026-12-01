@@ -254,7 +254,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
 }) {
   const m = node.metrics
   const days = daysLeft(node)
-  const showPrice = price && node.sysConfig?.show_price !== false
+  const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
   const showTf = node.sysConfig?.show_tf !== false
   const offline = !node.online && deployed(node)

@@ -75,7 +75,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
   const code = n.currency.toUpperCase()
   const billed = n.price > 0 && code !== "CNY" && code !== "USD" ? convert(n.price, code, rates) : null
   const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
-  const showPrice = price && n.sysConfig?.show_price !== false
+  const showPrice = price && n.priced && n.sysConfig?.show_price !== false
   return (
     <div
       role="button"

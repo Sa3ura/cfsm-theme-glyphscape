@@ -65,10 +65,14 @@ export function normalizeBillingCycle(raw?: string): string {
   return HUB_CYCLES[c] ?? c
 }
 
+/**
+ * The hub's `traffic_calc_type` (`total` / `ul` / `dl` / `max`, see its
+ * `getTrafficUsageBytes` in `src/utils/traffic.js`) as `sum` / `up` / `down` / `max`.
+ */
 export function normalizeTrafficMode(raw?: string): string {
   const t = String(raw || '').trim().toLowerCase()
-  if (t === 'out' || t === 'up') return 'up'
-  if (t === 'in' || t === 'down') return 'down'
+  if (t === 'ul' || t === 'out' || t === 'up') return 'up'
+  if (t === 'dl' || t === 'in' || t === 'down') return 'down'
   if (t === 'max') return 'max'
   return 'sum'
 }
@@ -76,10 +80,10 @@ export function normalizeTrafficMode(raw?: string): string {
 export function getMonthlyTrafficUsed(s: Pick<Server, 'net_rx_monthly' | 'net_tx_monthly' | 'traffic_calc_type'>): number {
   const rx = Math.max(0, Number(s.net_rx_monthly || 0))
   const tx = Math.max(0, Number(s.net_tx_monthly || 0))
-  const t = String(s.traffic_calc_type || 'both').toLowerCase()
-  if (t === 'max') return Math.max(rx, tx)
-  if (t === 'out' || t === 'up') return tx
-  if (t === 'in' || t === 'down') return rx
+  const mode = normalizeTrafficMode(s.traffic_calc_type)
+  if (mode === 'max') return Math.max(rx, tx)
+  if (mode === 'up') return tx
+  if (mode === 'down') return rx
   return rx + tx
 }
 
@@ -171,16 +175,22 @@ export interface CfsmCarrierMeta {
   name: string
 }
 
+/** A custom probe node's name; the hub fills an unset one with `Node <n>`, shown here in the UI language. */
+function probeNodeName(n: number, configured?: string): string {
+  const name = String(configured ?? '').trim()
+  return !name || name === `Node ${n}` ? t('节点 {n}', { n }) : name
+}
+
 export function getCfsmCarriers(config?: Partial<SiteConfig> | null): CfsmCarrierMeta[] {
   return [
     { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: carrierName('ct', config?.custom_ct_name) },
     { key: 'cu', id: 2, pingField: 'ping_cu', lossField: 'loss_cu', windowKey: 'cu', name: carrierName('cu', config?.custom_cu_name) },
     { key: 'cm', id: 3, pingField: 'ping_cm', lossField: 'loss_cm', windowKey: 'cm', name: carrierName('cm', config?.custom_cm_name) },
     { key: 'bd', id: 4, pingField: 'ping_bd', lossField: 'loss_bd', windowKey: 'bd', name: config?.custom_bd_name || 'BGP' },
-    { key: 'node_1', id: 5, pingField: 'ping_node_1', lossField: 'loss_node_1', windowKey: 'node_1', name: config?.node_1_name || t('节点 {n}', { n: 1 }) },
-    { key: 'node_2', id: 6, pingField: 'ping_node_2', lossField: 'loss_node_2', windowKey: 'node_2', name: config?.node_2_name || t('节点 {n}', { n: 2 }) },
-    { key: 'node_3', id: 7, pingField: 'ping_node_3', lossField: 'loss_node_3', windowKey: 'node_3', name: config?.node_3_name || t('节点 {n}', { n: 3 }) },
-    { key: 'node_4', id: 8, pingField: 'ping_node_4', lossField: 'loss_node_4', windowKey: 'node_4', name: config?.node_4_name || t('节点 {n}', { n: 4 }) }
+    { key: 'node_1', id: 5, pingField: 'ping_node_1', lossField: 'loss_node_1', windowKey: 'node_1', name: probeNodeName(1, config?.node_1_name) },
+    { key: 'node_2', id: 6, pingField: 'ping_node_2', lossField: 'loss_node_2', windowKey: 'node_2', name: probeNodeName(2, config?.node_2_name) },
+    { key: 'node_3', id: 7, pingField: 'ping_node_3', lossField: 'loss_node_3', windowKey: 'node_3', name: probeNodeName(3, config?.node_3_name) },
+    { key: 'node_4', id: 8, pingField: 'ping_node_4', lossField: 'loss_node_4', windowKey: 'node_4', name: probeNodeName(4, config?.node_4_name) }
   ]
 }
 
@@ -203,8 +213,11 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
   const monthRx = Math.max(0, Number(s.net_rx_monthly || 0))
   const monthTx = Math.max(0, Number(s.net_tx_monthly || 0))
   const expiresAt = normalizeExpireDate(s.expire_date)
+  // The hub's `normalizePrice` / `isFreePrice`: `-1` and `0` are free, an empty
+  // or other negative price is none, and none is shown.
   const rawPrice = parseFloat(String(s.price ?? ''))
   const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0
+  const priced = Number.isFinite(rawPrice) && (rawPrice >= 0 || rawPrice === -1)
   const tagsList = parseTags(s.tags)
 
   return {
@@ -255,6 +268,7 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
     disk_total: diskTotalBytes,
     agent_version: s.agent_version || '',
     price,
+    priced,
     currency: normalizeCurrencyCode(s.currency),
     billing_cycle: normalizeBillingCycle(s.billing_cycle),
     expires_at: expiresAt,

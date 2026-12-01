@@ -402,7 +402,7 @@ export function NodeDetail({
   const dim = !!data && (stale || painted !== shownKey || staging)
 
   const days = daysLeft(node)
-  const showPrice = price && node.sysConfig?.show_price !== false
+  const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
   const showTf = node.sysConfig?.show_tf !== false
   const worth = showPrice ? remaining(node, days) : null

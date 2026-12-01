@@ -64,6 +64,8 @@ export type Node = {
   disk_total: number
   agent_version: string
   price: number
+  /** A price was set: free (`price` 0) when the hub stores `-1` or `0`, false when it stores none and shows no price. */
+  priced: boolean
   currency: string
   billing_cycle: string
   expires_at: string | null

@@ -1,4 +1,4 @@
-import type { LatencyWindowPoint, Server, WsMessage, WsSample } from '@/types/cfsm'
+import type { LatencyWindowPoint, Server, SysConfig, WsMessage, WsSample } from '@/types/cfsm'
 import { isProbeHiddenValue } from './cfsmAdapter'
 import { getWsUrl, isSameOrigin } from './cfsmConfig'
 import { getJwtToken } from './cfsmHttp'
@@ -141,10 +141,22 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
     if ((key === 'route_ct' || key === 'route_cu' || key === 'route_cm') && (value === undefined || value === null)) {
       continue
     }
+    // `/api/server` sends its own `sysConfig` holding only `long_history_points`:
+    // laid over the site's from `/api/servers`, not in place of it, or the
+    // show_price / show_expire / show_tf switches are lost.
+    if (key === 'sysConfig') {
+      if (value && typeof value === 'object') next.sysConfig = { ...existing.sysConfig, ...(value as SysConfig) }
+      continue
+    }
+    if (key === 'latestReportUpdates') continue
     if (value !== undefined) {
       ;(next as unknown as Record<string, unknown>)[key] = value
     }
   }
+  // A report-level sample (the last of each report, or `/api/server`) carries
+  // `disk_used`, and `disk` only while some disk I/O figure is non-zero: one
+  // without it means the I/O has stopped, not that it is unchanged.
+  if ('disk_used' in sampleData && !('disk' in sampleData)) delete next.disk
   const ts = normalizeTsMs(sampleData.timestamp || sampleData.last_updated) || Date.now()
   if (receivedAt) {
     next.last_updated = receivedAt
