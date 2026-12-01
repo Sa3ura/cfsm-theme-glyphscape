@@ -167,6 +167,11 @@ export function tickClock(ticks: number[], hours: number): (ms: number) => strin
   return ticks.length > 0 && ticks.every(midnight) ? MMDD.format : clockFor(hours)
 }
 
+/** A past moment as a clock: the time alone today, the date with it before. */
+export function seenAt(ms: number): string {
+  return new Date(ms).toDateString() === new Date().toDateString() ? HHMM.format(ms) : MDHHMM.format(ms)
+}
+
 // Round chart windows, in hours: up to a week they are drawn from minute rows,
 // past it from the hub's hourly tier.
 const WINDOWS = [1, 6, 24, 168, 720, 2160]

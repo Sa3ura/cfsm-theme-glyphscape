@@ -13,7 +13,7 @@ import { Meter } from "@/components/Meter"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
-import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, sinceSeen, uptime } from "@/lib/format"
+import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -66,7 +66,12 @@ function statusOf(node: Node): { word: string; label: string; full: string | und
   return { word, label, full, tone: node.online ? "online" : deployed(node) ? "offline" : "fresh" }
 }
 
+/**
+ * Online, the word gives way to the uptime on a narrow card; offline, the
+ * duration gives way instead, so "离线" is never reduced to a bare "25 分".
+ */
 const StatusBadge = memo(function StatusBadge({ word, label, full, tone }: { word: string; label: string; full: string | undefined; tone: Tone }) {
+  const off = tone === "offline"
   return (
     <Badge
       data-tip={full}
@@ -75,14 +80,37 @@ const StatusBadge = memo(function StatusBadge({ word, label, full, tone }: { wor
       <span
         className={cn(
           "size-1.5 rounded-full",
-          tone === "online" ? "bg-online" : tone === "offline" ? "bg-offline" : "bg-muted-foreground/40",
+          tone === "online" ? "bg-online" : off ? "bg-offline" : "bg-muted-foreground/40",
         )}
       />
-      <span className={cn(label && "@max-[22rem]:sr-only")}>{word}</span>
-      {label && <span>{label}</span>}
+      <span className={cn(label && !off && "@max-[22rem]:sr-only")}>{word}</span>
+      {label && <span className={cn(off && "@max-[22rem]:sr-only")}>{label}</span>}
     </Badge>
   )
 })
+
+/**
+ * Laid over an offline card's figures, which are blurred into a skeleton: the
+ * last reading would pass for a live one. Says how long the node has been down
+ * and when it last reported, on a feathered patch of the card's own colour so
+ * the text stands clear of the blur beneath it.
+ */
+function OfflineVeil({ node }: { node: Node }) {
+  const down = sinceSeen(node)
+  return (
+    <div className="absolute inset-0 flex items-center justify-center">
+      <div className="flex flex-col items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--offline-card)_72%,transparent)] px-5 py-2.5 text-center shadow-[0_0_24px_16px_color-mix(in_srgb,var(--offline-card)_72%,transparent)]">
+      <span className="inline-flex items-center gap-1.5 text-sm font-medium text-hot">
+        <span className="size-1.5 rounded-full bg-hot" />
+        {down >= 60 ? t("离线 {v}", { v: uptime(down) }) : t("离线")}
+      </span>
+      {node.last_seen > 0 && (
+        <span className="tnum text-xs text-muted-foreground">{t("最后上报 {v}", { v: seenAt(node.last_seen * 1000) })}</span>
+      )}
+      </div>
+    </div>
+  )
+}
 
 export const Country = memo(
   function Country({ node, className }: { node: Node; className?: string }) {
@@ -220,6 +248,8 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
   const showPrice = price && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
   const showTf = node.sysConfig?.show_tf !== false
+  const offline = !node.online && deployed(node)
+  const status = statusOf(node)
 
   return (
     <Card
@@ -228,7 +258,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
       className={cn(
         "@container min-w-0 cursor-pointer flex-col p-4 transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
         "[content-visibility:auto] [contain-intrinsic-block-size:auto_330px]",
-        !node.online && deployed(node) ? "border-hot/40 bg-[color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
+        offline ? "border-hot/40 bg-(--offline-card) [--offline-card:color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
       )}
       role="button"
       tabIndex={0}
@@ -242,7 +272,8 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
         arch={node.arch}
         days={days}
         showExpire={showExpire}
-        status={statusOf(node)}
+        // The veil gives the duration, so the badge keeps to the word.
+        status={offline ? { ...status, label: "" } : status}
       />
 
       {(node.public_remark || remarks) && (
@@ -258,7 +289,11 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
 
       {deployed(node) ? (
         <div className="flex flex-1 flex-col">
-          <div className={cn("flex flex-1 flex-col", !node.online && "text-muted-foreground [&_.bg-muted]:opacity-40")}>
+          <div className="relative flex flex-1 flex-col">
+          <div
+            aria-hidden={offline || undefined}
+            className={cn("flex flex-1 flex-col", offline && "pointer-events-none blur-[4px] grayscale opacity-45 select-none")}
+          >
           <div className="mt-4 mb-4 grid grid-cols-2 gap-x-4 gap-y-4">
             <Meter
               label={t("CPU {n} 核", { n: node.cpu_cores })}
@@ -312,6 +347,8 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
             </span>
           </div>
           <CardPing node={node} onOpen={onOpen} />
+          </div>
+          {offline && <OfflineVeil node={node} />}
           </div>
           {showPrice && (
             <Price
