@@ -211,6 +211,9 @@ export interface UseCfsmNodesParams {
   lang?: string
 }
 
+/** Back on the homepage after a detail page open this long, the snapshot is fetched again. */
+const DETAIL_STAY_RELOAD_MS = 60_000
+
 export function useCfsmNodes({
   ready,
   sites,
@@ -281,6 +284,11 @@ export function useCfsmNodes({
     return nextServers
   }, [ready, primaryConfig, onAuthError, onTurnstileError, commitServers])
 
+  // The manager is built once and keeps its callbacks, so they read the latest
+  // versions from here rather than the ones in scope when it was built.
+  const latest = useRef({ commitServers, loadSnapshot, onWsTimeout })
+  latest.current = { commitServers, loadSnapshot, onWsTimeout }
+
   const startWsForServers = useCallback((list: Server[], singleNodeId: string | null) => {
     if (!ready || wsPausedByTimeout) return
     if (!wsManagerRef.current) {
@@ -297,13 +305,13 @@ export function useCfsmNodes({
             changed = true
             return mergeServerMetrics(s, patch, receivedAt)
           })
-          if (changed) commitServers(updated)
+          if (changed) latest.current.commitServers(updated)
         },
         onTimeoutReached: () => {
-          onWsTimeout()
+          latest.current.onWsTimeout()
         },
         onVisibilityRestored: () => {
-          void loadSnapshot()
+          void latest.current.loadSnapshot()
         },
         onStatusChange: (conn) => setWsConnected(conn)
       })
@@ -343,12 +351,26 @@ export function useCfsmNodes({
     if (targets.length > 0) {
       wsManagerRef.current.start(targets, timeoutMinutes)
     }
-  }, [ready, wsPausedByTimeout, primaryConfig, commitServers, onWsTimeout, loadSnapshot])
+  }, [ready, wsPausedByTimeout, primaryConfig])
 
+  // A route change only moves the WS subscription between the homepage (`all`)
+  // and one node: the servers held stay, and the detail page fetches its own
+  // `/api/server`. Coming home after a long stay on a detail page, during which
+  // the other nodes got no pushes, reloads the snapshot as any other change does.
+  const lastRun = useRef<{ load: typeof loadSnapshot; start: typeof startWsForServers; at: number } | null>(null)
   useEffect(() => {
     if (!ready) {
+      lastRun.current = null
       wsManagerRef.current?.stop()
       return
+    }
+    const prev = lastRun.current
+    const now = Date.now()
+    lastRun.current = { load: loadSnapshot, start: startWsForServers, at: now }
+    const routeOnly = prev !== null && prev.load === loadSnapshot && prev.start === startWsForServers
+    if (routeOnly && serversRef.current.length > 0 && (openNodeId !== null || now - prev.at < DETAIL_STAY_RELOAD_MS)) {
+      startWsForServers(serversRef.current, openNodeId)
+      return () => wsManagerRef.current?.stop()
     }
     let cancelled = false
     void (async () => {
