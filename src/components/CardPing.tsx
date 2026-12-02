@@ -986,7 +986,9 @@ function useLegsFit(legs: string) {
     }
     // A name that may shrink (the 2 × 2 cell) is counted at its full width.
     room -= (getComputedStyle(name).flexShrink === "0" ? name.offsetWidth : name.scrollWidth) + gap(label)
-    const fits = widths.current.of.map((w) => w !== undefined && w <= room + 0.5)
+    // A pixel spare: widths are whole pixels while layout is not, and a form judged to fit
+    // by a hair would wrap out of a 2 × 2 cell (or truncate) where a shorter one fits.
+    const fits = widths.current.of.map((w) => w !== undefined && w <= room - 1)
     let want = LEG_FORMS.length - 1
     for (let i = 0; i < LEG_FORMS.length; i++) {
       if (widths.current.of[i] === undefined || fits[i]) {
