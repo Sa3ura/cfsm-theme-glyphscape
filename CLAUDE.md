@@ -36,7 +36,7 @@ The theme must respect the backend's public API surface and D1 quota. `validate:
 
 Other invariants the compliance test locks in:
 - `/api/history/all` only accepts hours in `ALLOWED_HISTORY_HOURS` (`cfsmApi.ts`); it is used only on the node detail page, **never** polled from the homepage.
-- Ping/loss values are tri-state: `false` (or `''`/`'false'`) = probe hidden, `null` = timeout (kept in legend), `0` = a valid 0 ms reading. Don't collapse these with truthiness checks.
+- Ping/loss values are tri-state: `false` (or `''`/`'false'`) = probe hidden, `null` = timeout (kept in legend), `0` = a valid 0 ms reading. Don't collapse these with truthiness checks. A probe whose live ping and loss both read `false` (or, when REST omitted them, the window's last point) was turned off by the admin and leaves the card at once, old window points or not (`isProbeDisabled` in `CardPing.tsx`); both must be `false`, as an agent may report ping without loss.
 - WS `batchUpdate` payloads are partial; `mergeServerMetrics` must keep unspecified fields (including `route_ct/cu/cm`, `route_go_ct/cu/cm` and `route_go_meta`) and normalize second-precision timestamps to ms.
 - Auth: 401 clears the JWT, 403 clears Turnstile cache, without reload loops. All four `is_public × turnstile_enabled` combinations must work.
 

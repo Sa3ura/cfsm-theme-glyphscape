@@ -65,12 +65,43 @@ const toMetricNumber = (v: unknown): number | null | undefined => {
   return Number.isFinite(n) ? Math.max(0, n) : undefined
 }
 
-/** The carriers a node actually reports (live ping/loss or a visible window point), in backend order. */
+/** `false` (or `'false'` / `''`): the probe is not configured. Unlike `isProbeHiddenValue`, a missing value is not. */
+const isProbeOff = (v: unknown) => v === false || v === "false" || v === ""
+
+/**
+ * Whether the admin has turned this probe off for the node (its target cleared, or
+ * set to 0), so it leaves the card on the next report rather than once its last old
+ * point has left the 2-hour window. Like the hub's own dashboard
+ * (`isDisabledByLatestLoss` in its `useServerCardData.js`) it reads the live values
+ * first and, when the REST snapshot has dropped them, the window's last point. It
+ * asks more than the hub, though: ping and loss must both read `false` (a loss of 0
+ * is a valid 0 %, a ping of `null` a timeout). The hub can go by the loss alone
+ * because it puts such probes back to fill its panel; this theme does not, and an
+ * agent that reports ping without loss would lose its rows.
+ */
+function isProbeDisabled(node: Node, c: ReturnType<typeof getCfsmCarriers>[number]) {
+  const offOrAbsent = (v: unknown) => v === undefined || isProbeOff(v)
+  const server = node.cfsmServer
+  const livePing = server[c.pingField] as unknown
+  const liveLoss = server[c.lossField] as unknown
+  if (livePing !== undefined || liveLoss !== undefined) return offOrAbsent(livePing) && offOrAbsent(liveLoss)
+  if (c.windowKey === undefined) return false
+  const lastOf = (w: unknown) => (Array.isArray(w) && w.length ? w[w.length - 1]?.[c.windowKey!] : undefined)
+  const lastPing = lastOf(node.cfsmPing)
+  const lastLoss = lastOf(node.cfsmLoss)
+  return (lastPing !== undefined || lastLoss !== undefined) && offOrAbsent(lastPing) && offOrAbsent(lastLoss)
+}
+
+/**
+ * The carriers a node actually reports (live ping/loss or a visible window point),
+ * in backend order, less those the admin has turned off.
+ */
 function probeCandidates(node: Node) {
   const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
   const server = node.cfsmServer
   const pingWindow = allowWindowBlocks && Array.isArray(node.cfsmPing) ? node.cfsmPing : []
   return getCfsmCarriers(node.siteConfig).filter((c) => {
+    if (isProbeDisabled(node, c)) return false
     const livePing = server[c.pingField] as number | null | false | undefined
     const liveLoss = server[c.lossField] as number | null | false | undefined
     const winHas =

@@ -537,6 +537,26 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(alignedLiveBlocks.slots.slice(16)).toEqual([45, 42, 49, 51])
   })
 
+  it('drops a probe the admin turned off at once, as the hub does, without waiting out the window', () => {
+    const now = Date.now()
+    const point = (i: number, bd: number | false) => ({ ts: now - (20 - i) * 360_000, ct: 40, cu: null, cm: false as const, bd })
+    // 18 old points still carry BGP; the probe was then cleared, so the last two read false.
+    const ping = [...Array.from({ length: 18 }, (_, i) => point(i, 20)), point(18, false), point(19, false)]
+    const loss = [...Array.from({ length: 18 }, (_, i) => point(i, 0)), point(18, false), point(19, false)]
+    const keys = (s: Server) => buildNodeProbeLines(serverToNode(s), '').map((l) => l.key)
+
+    // The live loss reads false: off on the next report, old points or not.
+    expect(keys({ ...baseServer, ping_bd: false, loss_bd: false, ping, loss })).not.toContain('bd')
+    // REST omits ping/loss when the loss has no sample: the last loss point decides.
+    const { ping_bd: _ping, loss_bd: _loss, ...noLiveBd } = baseServer
+    expect(keys({ ...noLiveBd, ping, loss } as Server)).not.toContain('bd')
+    expect(keys({ ...noLiveBd, ping, loss: loss.slice(0, 18) } as Server)).toContain('bd')
+    // A 0 % loss is a valid reading, not a probe turned off.
+    expect(keys({ ...baseServer, ping_bd: 0, loss_bd: 0 })).toContain('bd')
+    // An agent that reports ping without loss keeps its row: both must read false.
+    expect(keys({ ...baseServer, ping_bd: 20, loss_bd: false, ping, loss })).toContain('bd')
+  })
+
   it('caps a card at four carriers in backend order and sanitizes ping_layout', () => {
     const fiveProbes = serverToNode({ ...baseServer, ping_cm: 60, ping_node_1: 12 })
     expect(buildNodeProbeLines(fiveProbes, '').map((l) => l.key)).toEqual(['ct', 'cu', 'cm', 'bd'])
