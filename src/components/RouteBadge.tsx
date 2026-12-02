@@ -1,4 +1,4 @@
-import { Fragment, memo, type Ref } from "react"
+import { memo, type Ref } from "react"
 
 import { t } from "@/lib/i18n"
 import { getRouteTier, shortRouteLabel, type RouteEntry, type RouteSide, type RouteTier } from "@/lib/routeType"
@@ -14,6 +14,14 @@ const TIER_STYLES: Record<RouteTier, string> = {
   default: "border-border bg-secondary/70 text-muted-foreground",
 }
 
+/** The outbound leg's colour, for the dot a return-only badge carries when the outbound differs. */
+const TIER_DOT: Record<RouteTier, string> = {
+  premium: "bg-[var(--online)]",
+  optimized: "bg-[var(--rx)]",
+  standard: "bg-[var(--warn)]",
+  default: "bg-muted-foreground",
+}
+
 /** The tooltip line for one direction of a carrier's route. */
 function sideTip(route: RouteEntry, side: RouteSide): string {
   if (side === "go") {
@@ -24,14 +32,16 @@ function sideTip(route: RouteEntry, side: RouteSide): string {
 }
 
 /**
- * A carrier's route badge. As on the hub's dashboard: a route with only a return
- * leg looks as it always has; outbound and return that agree show once; when
- * they differ, or only the outbound is known, each leg is prefixed 去 / 回 and
- * the badge takes the weaker leg's colour. `side` draws one leg alone, unprefixed,
+ * A carrier's route badge. A route with only a return leg looks as it always has;
+ * outbound and return that agree show once; an outbound alone is prefixed 去; two
+ * differing legs split the badge in two halves, 去 X | 回 Y, each in its own leg's
+ * colour (the hub instead colours one badge by the weaker leg, which made a
+ * CN2 GIA return read as 163 next to a 163 outbound). `side` draws one leg alone, unprefixed,
  * for a place already labelled with the direction. Where a two-leg badge does not
  * fit, `form` draws it shorter, the tooltip still naming each leg: "bare" as
- * "out/ret" with no marks, "back" as the return leg alone, as it looked before the
- * hub reported outbound routes.
+ * "out/ret" with no marks, "back" as the return leg behind a dot in the outbound
+ * leg's colour (a sign that the outbound differs), "plain" as the return leg
+ * alone, as it looked before the hub reported outbound routes.
  */
 export const RouteBadge = memo(function RouteBadge({
   ref,
@@ -53,22 +63,48 @@ export const RouteBadge = memo(function RouteBadge({
   short?: boolean
   /** Shorten only a two-leg badge, so a single route keeps its full name in a tight row. */
   shortLegs?: boolean
-  form?: "bare" | "back"
+  form?: "bare" | "back" | "plain"
   className?: string
 }) {
   const split = !side && !!route.go && route.go !== route.back
-  const legs: [prefix: string, value: string][] = side
-    ? [["", side === "go" ? route.go : route.back]]
-    : !split
-      ? [["", route.back]]
-      : form === "back" && route.back
-        ? [["", route.back]]
-        : form === "bare" && route.back
-          ? [["", `${shortRouteLabel(route.go)}/${shortRouteLabel(route.back)}`]]
-          : [[t("去"), route.go], ...(route.back ? [[t("回"), route.back] as [string, string]] : [])]
-  if (!legs[0][1]) return null
-  const tier = side ? getRouteTier(legs[0][1]) : split && form === "back" ? getRouteTier(route.back) : route.tier
   const tip = side ? sideTip(route, side) : [sideTip(route, "go"), sideTip(route, "back")].filter(Boolean).join("\n")
+  if (split && !form && route.back) {
+    // Each half pads itself, so a compact one keeps to the tightest padding to stay near
+    // the width a single badge would take.
+    const seg = cn("inline-flex items-center border py-0.5", compact ? "px-1" : "px-1.5")
+    const leg = (mark: string, value: string) => (
+      <>
+        <span className="mr-[0.25em] text-[0.85em] opacity-60">{mark}</span>
+        <span className="font-medium">{short || shortLegs ? shortRouteLabel(value) : value}</span>
+      </>
+    )
+    return (
+      <span
+        ref={ref}
+        data-tip={tip}
+        className={cn(
+          "inline-flex shrink-0 items-stretch font-normal leading-none whitespace-nowrap",
+          compact ? "text-[10px]" : "text-[11px]",
+          className,
+        )}
+      >
+        {showCarrier && <span className={cn(seg, "rounded-l-[4px] border-r-0", TIER_STYLES.default)}>{route.label}</span>}
+        <span className={cn(seg, !showCarrier && "rounded-l-[4px]", TIER_STYLES[getRouteTier(route.go)])}>{leg(t("去"), route.go)}</span>
+        <span className={cn(seg, "rounded-r-[4px] border-l-0", TIER_STYLES[getRouteTier(route.back)])}>{leg(t("回"), route.back)}</span>
+      </span>
+    )
+  }
+  // Every other case is a single badge: one route, the bare "X/Y", or a lone leg.
+  const backOnly = split && !!route.back && (form === "back" || form === "plain")
+  const [prefix, value] = side
+    ? ["", side === "go" ? route.go : route.back]
+    : !split || backOnly
+      ? ["", route.back]
+      : route.back
+        ? ["", `${shortRouteLabel(route.go)}/${shortRouteLabel(route.back)}`]
+        : [t("去"), route.go]
+  if (!value) return null
+  const tier = side ? getRouteTier(value) : backOnly ? getRouteTier(route.back) : route.tier
   return (
     <span
       ref={ref}
@@ -82,14 +118,14 @@ export const RouteBadge = memo(function RouteBadge({
     >
       {showCarrier && <span className="shrink-0 opacity-75">{route.label}</span>}
       <span className="truncate font-medium">
-        {legs.map(([prefix, value], i) => (
-          <Fragment key={i}>
-            {/* The direction marks are set small and tight: in a card's latency row or 2 × 2 cell
-                every pixel decides whether the badge fits whole. */}
-            {prefix && <span className={cn("text-[0.85em] font-normal opacity-70", i > 0 && "ml-[0.35em]")}>{prefix}</span>}
-            {short || (shortLegs && legs.length > 1) ? shortRouteLabel(value) : value}
-          </Fragment>
-        ))}
+        {backOnly && form === "back" && (
+          <span
+            aria-hidden
+            className={cn("mr-[0.3em] inline-block size-[5px] rounded-full align-[0.1em]", TIER_DOT[getRouteTier(route.go)])}
+          />
+        )}
+        {prefix && <span className="mr-[0.25em] text-[0.85em] font-normal opacity-70">{prefix}</span>}
+        {short ? shortRouteLabel(value) : value}
       </span>
     </span>
   )

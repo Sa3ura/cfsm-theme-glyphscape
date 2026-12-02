@@ -899,8 +899,8 @@ function LatestValue({ line, value = line.latest, showLoss = true, tight = false
  * the badge is shown whole or not at all: when the value and loss leave too little
  * room it wraps onto the clipped second line, and the route stays in the tooltip.
  * A badge with differing outbound and return legs that would not fit whole, in
- * either layout, is drawn shorter instead (see `useLegsFit`): "out/ret", then the
- * return leg alone, so it does not end in "…" or drop out while a shorter form fits.
+ * either layout, is drawn shorter instead (see `LEG_FORMS` and `useLegsFit`), so it
+ * does not end in "…" or drop out while a shorter form fits.
  */
 function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
   line: ProbeLine
@@ -936,8 +936,12 @@ function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
   )
 }
 
-/** A two-leg badge's forms, longest first: "去X 回Y", "X/Y", then the return leg alone. */
-const LEG_FORMS = [undefined, "bare", "back"] as const
+/**
+ * A two-leg badge's forms, longest first: "去X 回Y", "X/Y", the return leg behind a
+ * dot that says the outbound differs, then the return leg alone (as before outbound
+ * routes), so the dot never costs a cell the badge it showed before.
+ */
+const LEG_FORMS = [undefined, "bare", "back", "plain"] as const
 
 /**
  * Which form a two-leg badge (`legs` names its legs; '' for any other badge) can
