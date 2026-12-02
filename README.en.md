@@ -33,7 +33,7 @@ A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://gith
 
 - **Two ASCII scenes and smooth theme switching**: koi pond (warm paper / warm ink), ghost realm (overcast / long night) or off. Admins can set the site-wide default scene from the settings menu. Switching scene or light/dark mode uses a View Transition fade and a ripple across the characters.
 - **Homepage latency in several styles, with no extra history polling**:
-  - **Blocks** (a 20-slot latency bar), **Chart** (a mini SVG line per route) or **Values**, laid out in **1 col** or **2 col** (a 2×2 grid). Route types such as CN2 GIA, 9929 and CMIN2 are shown as badges.
+  - **Blocks** (a 20-slot latency bar), **Chart** (a mini SVG line per route) or **Values**, laid out in **1 col** or **2 col** (a 2×2 grid). Route types such as CN2 GIA, 9929 and CMIN2 are shown as badges; when the backend also reports outbound routes and they differ from the return routes, each is marked Out / Ret.
   - With "Show Node Details on Home" on in the admin panel, the first paint shows the last 2 hours. With it off, the lines build up in memory from WebSocket `batchUpdate` pushes. The homepage never polls `/api/history/all`.
 - **Cards without latency probes**: **Auto** (default: Fill when some node shows latency, otherwise Tight), **Tight** (the card closes up), **Fill** (draws the node's own live upload/download chart instead) or **Ghost** (an empty skeleton in the current style).
 - **Offline cards**: an offline node's figures are blurred into a skeleton, with "Offline N min" and the time it was last seen on top. Nodes not yet connected are marked separately.

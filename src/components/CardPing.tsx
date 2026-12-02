@@ -7,7 +7,7 @@ import { getCfsmCarriers, isProbeHiddenValue } from "@/lib/cfsmAdapter"
 import { rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
-import { carrierName, type RouteEntry } from "@/lib/routeType"
+import { carrierName, routeText, type RouteEntry } from "@/lib/routeType"
 import { cn } from "@/lib/utils"
 
 export type PingStyle = "blocks" | "chart" | "compact"
@@ -404,7 +404,7 @@ function SparkPingChart({
               <span
                 className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}
                 // A badge that does not fit drops out of the grid cell whole; the route stays here.
-                data-tip={grid && line.route ? `${line.name} (${line.route.value})` : undefined}
+                data-tip={grid && line.route ? `${line.name} (${routeText(line.route)})` : undefined}
               >
                 {/* In the 2 × 2 grid the name itself takes the line colour, saving the dot's width. */}
                 {!grid && <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
@@ -898,6 +898,9 @@ function LatestValue({ line, value = line.latest, showLoss = true, tight = false
  * width and the badge sits beside it. In the 2 × 2 grid (inside `GRID_LABEL_CLS`)
  * the badge is shown whole or not at all: when the value and loss leave too little
  * room it wraps onto the clipped second line, and the route stays in the tooltip.
+ * A badge with differing outbound and return legs that would not fit whole, in
+ * either layout, is drawn shorter instead (see `useLegsFit`): "out/ret", then the
+ * return leg alone, so it does not end in "…" or drop out while a shorter form fits.
  */
 function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
   line: ProbeLine
@@ -906,17 +909,101 @@ function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
   /** Tints the name, standing in for the chart's colour dot where space is short. */
   color?: string
 }) {
+  const route = line.route
+  const twoLegs = !!route?.go && !!route.back && route.go !== route.back
+  const [nameRef, badgeRef, form] = useLegsFit(twoLegs ? `${route.go}|${route.back}` : "")
   return (
     <>
       <span
-        className={cn("truncate", line.route && (grid ? "min-w-[1.5rem]" : cn("shrink-0", rowsNameMax)))}
+        ref={nameRef}
+        className={cn("truncate", route && (grid ? "min-w-[1.5rem]" : cn("shrink-0", rowsNameMax)))}
         style={color ? { color } : undefined}
       >
         {line.name}
       </span>
-      {line.route && <RouteBadge route={line.route} compact short={grid} className={grid ? "shrink-0" : undefined} />}
+      {route && (
+        <RouteBadge
+          ref={badgeRef}
+          route={route}
+          form={form}
+          compact
+          short={grid}
+          shortLegs
+          className={grid ? "shrink-0" : undefined}
+        />
+      )}
     </>
   )
+}
+
+/** A two-leg badge's forms, longest first: "去X 回Y", "X/Y", then the return leg alone. */
+const LEG_FORMS = [undefined, "bare", "back"] as const
+
+/**
+ * Which form a two-leg badge (`legs` names its legs; '' for any other badge) can
+ * be drawn in: the first that fits. Each form's natural width is taken when it is
+ * drawn (its text's full width even while truncated, or its width on the clipped
+ * second line of a 2 × 2 cell) and kept, so a form not yet measured is drawn once
+ * to learn it. The room is what the label has, less the name and its gap: the
+ * label's own width when it is a grid track (the single-column row), else the
+ * row's width less its non-growing siblings (the value) and the gaps. Rechecked on
+ * every render, as the value's width changes with each sample, and on resize.
+ * Should even the last form not fit, a 2 × 2 cell drops it whole as before.
+ */
+function useLegsFit(legs: string) {
+  const nameRef = useRef<HTMLSpanElement>(null)
+  const badgeRef = useRef<HTMLSpanElement>(null)
+  const widths = useRef<{ legs: string; of: (number | undefined)[] }>({ legs: "", of: [] })
+  const [level, setLevel] = useState(0)
+  const [, setTick] = useState(0)
+  useLayoutEffect(() => {
+    const name = nameRef.current
+    const label = name?.parentElement
+    const row = label?.parentElement
+    if (!legs || !name || !label || !row) {
+      if (level) setLevel(0)
+      return
+    }
+    if (widths.current.legs !== legs) {
+      widths.current = { legs, of: [] }
+      if (level) {
+        setLevel(0)
+        return
+      }
+    }
+    const badge = badgeRef.current
+    if (badge) {
+      const text = badge.lastElementChild as HTMLElement | null
+      widths.current.of[level] = badge.offsetWidth + (text ? text.scrollWidth - text.clientWidth : 0)
+    }
+    const gap = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0
+    let room = label.clientWidth
+    if (!getComputedStyle(row).display.includes("grid")) {
+      room = row.clientWidth - gap(row) * (row.children.length - 1)
+      for (const el of row.children) {
+        if (el !== label && !(parseFloat(getComputedStyle(el).flexGrow) > 0)) room -= (el as HTMLElement).offsetWidth
+      }
+    }
+    // A name that may shrink (the 2 × 2 cell) is counted at its full width.
+    room -= (getComputedStyle(name).flexShrink === "0" ? name.offsetWidth : name.scrollWidth) + gap(label)
+    const fits = widths.current.of.map((w) => w !== undefined && w <= room + 0.5)
+    let want = LEG_FORMS.length - 1
+    for (let i = 0; i < LEG_FORMS.length; i++) {
+      if (widths.current.of[i] === undefined || fits[i]) {
+        want = i
+        break
+      }
+    }
+    if (want !== level) setLevel(want)
+  })
+  useLayoutEffect(() => {
+    const row = nameRef.current?.parentElement?.parentElement
+    if (!legs || !row || typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(() => setTick((n) => n + 1))
+    ro.observe(row)
+    return () => ro.disconnect()
+  }, [legs])
+  return [nameRef, badgeRef, LEG_FORMS[level]] as const
 }
 
 /** The colour key of the latency blocks, for tooltips. */
@@ -975,7 +1062,7 @@ function ProbeRow({
     >
       <span
         className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
-        data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
+        data-tip={`${line.name}${line.route ? ` (${routeText(line.route)})` : ""} · ${summary}`}
       >
         <ProbeLabel line={line} grid={false} rowsNameMax="max-w-[3.25rem]" />
       </span>
@@ -995,7 +1082,7 @@ function ProbeCell({ line, hours, realtimeOnly = false }: { line: ProbeLine; hou
       <div className="flex min-h-[1.125rem] min-w-0 items-center gap-1">
         <span
           className={cn(GRID_LABEL_CLS, "text-muted-foreground transition-colors group-hover/ping:text-foreground")}
-          data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
+          data-tip={`${line.name}${line.route ? ` (${routeText(line.route)})` : ""} · ${summary}`}
         >
           <ProbeLabel line={line} grid />
         </span>
@@ -1022,7 +1109,7 @@ function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: nu
         const lossNum = typeof line.loss === "number" ? line.loss : 0
         const lossSuffix =
           line.loss === null ? ` · ${t("丢包 超时")}` : lossNum > 0 ? ` · ${t("丢包 {n} %", { n: lossNum.toFixed(1) })}` : ""
-        const routeSuffix = line.route ? ` (${line.route.value})` : ""
+        const routeSuffix = line.route ? ` (${routeText(line.route)})` : ""
         const summary = `${line.name}${routeSuffix} · ${t("实时延迟（近 {n} 小时详细曲线请点击查看）", { n: hours })}${lossSuffix}\n${toneLegend()}`
         return (
           <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")} data-tip={summary}>
@@ -1129,7 +1216,7 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
         .map((l) => {
           const lossStr =
             l.loss === null ? ` · ${t("丢包 超时")}` : typeof l.loss === "number" && l.loss >= 1 ? ` · ${t("丢包 {n} %", { n: l.loss.toFixed(1) })}` : ""
-          const routeStr = l.route ? ` (${l.route.value})` : ""
+          const routeStr = l.route ? ` (${routeText(l.route)})` : ""
           return `${l.name}${routeStr} ${ms(l.latest)}${lossStr}`
         })
         .join("\n")}${clickable ? `\n${t("点击查看延迟图表")}` : ""}`

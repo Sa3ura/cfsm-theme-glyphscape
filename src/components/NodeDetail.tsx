@@ -493,10 +493,20 @@ export function NodeDetail({
             label={t("网络可达")}
             value={parts(node.ipv4Ok ? t("IPv4 可达") : null, node.ipv6Ok ? t("IPv6 可达") : null)}
           />
-          <Fact
-            label={t("三网线路")}
-            value={node.routes.length > 0 ? <RouteStrip routes={node.routes} className="justify-end" /> : null}
-          />
+          {node.routes.some((r) => r.go) ? (
+            // A hub that reports outbound routes gets one row per direction.
+            <>
+              <Fact label={t("三网去程")} value={<RouteStrip routes={node.routes} side="go" className="justify-end" />} />
+              {node.routes.some((r) => r.back) && (
+                <Fact label={t("三网回程")} value={<RouteStrip routes={node.routes} side="back" className="justify-end" />} />
+              )}
+            </>
+          ) : (
+            <Fact
+              label={t("三网线路")}
+              value={node.routes.length > 0 ? <RouteStrip routes={node.routes} className="justify-end" /> : null}
+            />
+          )}
         </Facts>
         <div className="min-w-0 space-y-6">
           <Facts title={t("流量")}>

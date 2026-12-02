@@ -74,9 +74,16 @@ export interface Server {
   ping_node_2?: number | null | false
   ping_node_3?: number | null | false
   ping_node_4?: number | null | false
+  /** Return route (node → China), e.g. 'CN2 GIA'; '' when unset. */
   route_ct?: string
   route_cu?: string
   route_cm?: string
+  /** Outbound route (China → node), from the hub's Globalping detection or typed in; '' when unset. Newer hubs only. */
+  route_go_ct?: string
+  route_go_cu?: string
+  route_go_cm?: string
+  /** JSON string `{ ct: { route, city, country, asn, network, protocol, at } }`: the probe behind each outbound route. */
+  route_go_meta?: string
   loss_ct: number | null | false
   loss_cu: number | null | false
   loss_cm: number | null | false

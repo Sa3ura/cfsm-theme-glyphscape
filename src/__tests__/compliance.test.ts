@@ -551,23 +551,29 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(sanitizeConfig({ ping_order: 'cm,ct' })).not.toHaveProperty('ping_order')
   })
 
-  it('preserves route_ct/cu/cm on partial WS batchUpdate and maps routes onto nodes and probe lines', () => {
+  it('preserves return and outbound routes on partial WS batchUpdate and maps routes onto nodes and probe lines', () => {
     const withRoutes: Server = {
       ...baseServer,
       route_ct: 'CN2 GIA',
       route_cu: '9929',
       route_cm: 'CMIN2',
+      route_go_ct: 'CN2 GIA',
+      route_go_meta: '{"ct":{"route":"CN2 GIA","city":"Shanghai","country":"CN","asn":4134}}',
     }
     const merged = mergeServerMetrics(withRoutes, {
       cpu: 42,
       net_in_speed: 2048,
       route_ct: undefined,
       route_cu: null as unknown as string,
+      route_go_ct: null as unknown as string,
+      route_go_meta: undefined,
       timestamp: Date.now(),
     })
     expect(merged.route_ct).toBe('CN2 GIA')
     expect(merged.route_cu).toBe('9929')
     expect(merged.route_cm).toBe('CMIN2')
+    expect(merged.route_go_ct).toBe('CN2 GIA')
+    expect(merged.route_go_meta).toBe(withRoutes.route_go_meta)
 
     const node = serverToNode(merged, { custom_ct_name: '电信', custom_cu_name: '联通', custom_cm_name: '移动' })
     expect(node.routes.map((r) => [r.key, r.value, r.tier])).toEqual([

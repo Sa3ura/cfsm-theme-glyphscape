@@ -138,7 +138,7 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
   if (!sampleData || typeof sampleData !== 'object') return existing
   const next: Server = { ...existing }
   for (const [key, value] of Object.entries(sampleData)) {
-    if ((key === 'route_ct' || key === 'route_cu' || key === 'route_cm') && (value === undefined || value === null)) {
+    if (key.startsWith('route_') && (value === undefined || value === null)) {
       continue
     }
     // `/api/server` sends its own `sysConfig` holding only `long_history_points`:
