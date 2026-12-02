@@ -55,13 +55,19 @@ function Fact({ label, value }: { label: string; value?: React.ReactNode }) {
   )
 }
 
+/**
+ * Joins the present items with " · ". Each item is an inline-block, so a short
+ * one moves to the next line whole instead of splitting at its spaces, while one
+ * wider than the column (a vendor OS name on a phone) wraps inside its own box
+ * rather than pushing the page sideways.
+ */
 function parts(...items: (string | undefined | null)[]): React.ReactNode {
   const kept = items.filter((s): s is string => !!s)
   if (!kept.length) return null
   return kept.map((s, i) => (
     <span key={i}>
       {i > 0 && " · "}
-      <span className="whitespace-nowrap">{s}</span>
+      <span className="inline-block max-w-full break-words">{s}</span>
     </span>
   ))
 }
