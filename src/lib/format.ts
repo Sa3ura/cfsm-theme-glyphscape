@@ -209,13 +209,25 @@ export function cfsmWindows(allowLong: boolean): { hours: number; label: string 
   })
 }
 
+const VENDOR_NAMES: [RegExp, string][] = [
+  [/^Alibaba Cloud Linux(?:\s*\([^)]*\))?\s+(?:release\s+)?(\d+)\b.*$/i, "Alinux $1"],
+  [/^Red Hat Enterprise Linux(?: Server)?\b/i, "RHEL"],
+  [/^SUSE Linux Enterprise Server\b/i, "SLES"],
+  [/^Oracle Linux Server\b/i, "Oracle Linux"],
+  [/^Kylin Linux Advanced Server\b/i, "Kylin"],
+]
+
 /**
  * Distro and CPU names as vendors write them carry mostly redundant text: a
  * codename in brackets, "GNU/Linux", "(R)", a core count already printed
- * separately. Stripping it is what makes the line fit.
+ * separately. Stripping it is what makes the line fit. Enterprise distros also
+ * spell out a vendor name their own docs abbreviate; those take the short form,
+ * and Alibaba Cloud Linux keeps only its major release ("3.2104 U12" → "3").
  */
 export function osName(name: string): string {
-  return name.replace("GNU/Linux ", "").replace(/\s*\([^)]*\)\s*$/, "")
+  const base = name.replace("GNU/Linux ", "").replace(/\s*\([^)]*\)\s*$/, "")
+  const hit = VENDOR_NAMES.find(([re]) => re.test(base))
+  return hit ? base.replace(hit[0], hit[1]) : base
 }
 
 export function cpuName(name: string): string {

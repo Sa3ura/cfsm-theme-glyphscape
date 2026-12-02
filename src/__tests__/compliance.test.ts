@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { alignProbeLineForBlocks, buildNodeProbeLines, maxProbeLines, trafficPaths } from '@/components/CardPing'
 import { flagFile } from '@/components/Flag'
 import { countryName } from '@/lib/countries'
+import { osIconFile } from '@/lib/osIcon'
 import { evenGrain, nodeThroughput, sample, SPEED_GAP, speedHistory } from '@/lib/api'
 import {
   getCfsmCarriers,
@@ -260,6 +261,24 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(['TW', 'tw', 'HK', 'JP'].map(flagFile)).toEqual(['cn', 'cn', 'hk', 'jp'])
     expect(countryName('TW')).toBe('中国台湾')
     expect(countryName('tw')).toBe('中国台湾')
+
+    // OS logos: the hub's /os-icons files, picked by the hub's keyword table.
+    expect([
+      'Alibaba Cloud Linux 3.2104 U12 (OpenAnolis Edition)',
+      'Anolis OS 8.8',
+      'Debian GNU/Linux 12 (bookworm)',
+      'Red Hat Enterprise Linux 9.4 (Plow)',
+      'SUSE Linux Enterprise Server 15 SP5',
+      'Windows Server 2022',
+      'Oracle Linux Server 9.4',
+      'OpenCloudOS 9.2',
+      'Raspbian GNU/Linux 11 (bullseye)',
+      'Plan 9',
+      '',
+    ].map(osIconFile)).toEqual([
+      'os-alibaba.svg', 'os-alibaba.svg', 'os-debian.svg', 'os-redhat.svg', 'os-openSUSE.svg',
+      'os-windows.svg', 'os-oracle.svg', 'os-opencloud.svg', 'os-debian.svg', 'os-unknown.svg', 'os-unknown.svg',
+    ])
   })
 
   it('enforces allowed /api/history/all hours whitelist', async () => {

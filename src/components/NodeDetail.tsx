@@ -15,7 +15,7 @@ import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
-  axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
+  axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair,
   RATE_FLOOR, sinceSeen, snugRateAxis, withGaps,
 } from "@/lib/format"
 
@@ -452,7 +452,7 @@ export function NodeDetail({
     <div className="space-y-4">
       <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
         <Facts title={t("机器")}>
-          <Fact label={t("系统")} value={parts(osName(node.os), node.kernel)} />
+          <Fact label={t("系统")} value={parts(node.os, node.kernel)} />
           <Fact
             label="CPU"
             value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : t("{n} 核", { n: node.cpu_cores })}

@@ -17,6 +17,8 @@ const ALLOWED: Array<[file: string, pattern: RegExp]> = [
   // Splitting what an operator typed on ASCII or full-width commas.
   ["components/CardPing.tsx", /\.split\(\/\[,，/],
   ["lib/cfsmAdapter.ts", /\.split\(\/\[,，/],
+  // The hub's OS icon keywords, matched against the reported OS name.
+  ["lib/osIcon.ts", /^\s*\["os-alibaba\.svg"/],
 ]
 
 export function sourceFiles(dir = ROOT): string[] {

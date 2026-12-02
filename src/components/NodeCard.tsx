@@ -1,9 +1,5 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties } from "react"
+import { memo, useEffect, useMemo, useState } from "react"
 import { BackIcon, InIcon, OutIcon, TagIcon } from "@/components/icons"
-import {
-  siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siLinux, siOpensuse, siRedhat,
-  siRockylinux, siUbuntu, type SimpleIcon,
-} from "simple-icons"
 
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
@@ -14,14 +10,10 @@ import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
+import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
+import { osIconFile } from "@/lib/osIcon"
 import { cn } from "@/lib/utils"
-
-const DISTROS: [string, SimpleIcon][] = [
-  ["debian", siDebian], ["raspbian", siDebian], ["ubuntu", siUbuntu], ["alpine", siAlpinelinux],
-  ["centos", siCentos], ["rocky", siRockylinux], ["almalinux", siAlmalinux], ["red hat", siRedhat],
-  ["fedora", siFedora], ["arch", siArchlinux], ["opensuse", siOpensuse],
-]
 
 export function monthUsage(node: Node): number {
   if (typeof node.month_used === "number") return node.month_used
@@ -134,20 +126,12 @@ export const Country = memo(
   (a, b) => a.node.country === b.node.country && a.node.apiBase === b.node.apiBase && a.className === b.className,
 )
 
-const OsIcon = memo(function OsIcon({ os }: { os: string }) {
-  const name = os.toLowerCase()
-  const icon = DISTROS.find(([key]) => name.includes(key))?.[1] ?? siLinux
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      role="img"
-      style={{ "--brand": `#${icon.hex}` } as CSSProperties}
-      className="size-3 shrink-0 fill-(--brand) dark:fill-[color-mix(in_oklab,var(--brand)_60%,white)]"
-    >
-      <title>{osName(os)}</title>
-      <path d={icon.path} />
-    </svg>
-  )
+/** The hub's own OS logo from `/os-icons/`, as its dashboard shows it; hidden if the file fails to load. */
+const OsIcon = memo(function OsIcon({ os, apiBase }: { os: string; apiBase?: string }) {
+  const src = getPublicAssetUrl(`os-icons/${osIconFile(os)}`, apiBase)
+  const [failed, setFailed] = useState<string | null>(null)
+  if (failed === src) return null
+  return <img src={src} alt="" title={os} onError={() => setFailed(src)} className="size-3 shrink-0 object-contain" />
 })
 
 function trafficFoot(node: Node) {
@@ -227,8 +211,12 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, show
           <h3 className="truncate font-medium @max-[20rem]:text-[14px] @max-[20rem]:tracking-tight" data-tip={name} data-tip-overflow="">{name}</h3>
         </div>
         <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-          {os && <OsIcon os={os} />}
-          <span className="truncate">
+          {os && <OsIcon os={os} apiBase={node.apiBase} />}
+          <span
+            className="truncate"
+            data-tip={os ? [os, virt !== "none" && virt, arch].filter(Boolean).join(" · ") : undefined}
+            data-tip-overflow=""
+          >
             {os ? [osName(os), virt !== "none" && virt, arch].filter(Boolean).join(" · ") : t("等待首次上报")}
           </span>
         </p>
