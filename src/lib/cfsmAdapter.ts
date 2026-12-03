@@ -10,6 +10,7 @@ import type {
 import type { Node } from './api'
 import { t } from './i18n'
 import { carrierName, extractServerRoutes } from './routeType'
+import { parseUnlock } from './unlock'
 
 const MB = 1024 * 1024
 export const ONLINE_THRESHOLD_MS = 5 * 60 * 1000
@@ -291,6 +292,7 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
     cfsmPing: s.ping,
     cfsmLoss: s.loss,
     routes: extractServerRoutes(s, siteConfig),
+    unlock: parseUnlock(s.unlock_meta),
     siteConfig,
     sysConfig: s.sysConfig as SysConfig | undefined
   }

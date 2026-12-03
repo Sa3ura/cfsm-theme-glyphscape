@@ -84,6 +84,12 @@ export interface Server {
   route_go_cm?: string
   /** JSON string `{ ct: { route, city, country, asn, network, protocol, at } }`: the probe behind each outbound route. */
   route_go_meta?: string
+  /**
+   * JSON string `{ at, v4: { netflix: { s, r } }, v6: {...} }`: streaming / AI unlock
+   * checks run on the node. Sa3ura hub fork only, and sent to anonymous visitors
+   * only when the admin turned on show_unlock; '' when never checked.
+   */
+  unlock_meta?: string
   loss_ct: number | null | false
   loss_cu: number | null | false
   loss_cm: number | null | false

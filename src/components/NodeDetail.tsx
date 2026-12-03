@@ -13,6 +13,7 @@ import { getLang, t, tk } from "@/lib/i18n"
 import { mapHistoryToGlyphscape, type MappedHistory } from "@/lib/cfsmAdapter"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
+import { UnlockTable } from "@/components/UnlockBadges"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair,
@@ -546,6 +547,7 @@ export function NodeDetail({
               />
             </Facts>
           )}
+          {node.unlock && <UnlockTable info={node.unlock} />}
         </div>
       </div>
 
