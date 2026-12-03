@@ -14,6 +14,7 @@ import { CfsmWsManager, mergeServerMetrics, preserveLiveLatencyWindow } from './
 import { serverToNode } from './cfsmAdapter'
 import { tk } from './i18n'
 import type { RouteEntry } from './routeType'
+import type { UnlockInfo } from './unlock'
 
 export type Metrics = {
   uptime: number
@@ -89,6 +90,8 @@ export type Node = {
   cfsmPing?: LatencyWindowPoint[]
   cfsmLoss?: LatencyWindowPoint[]
   routes: RouteEntry[]
+  /** Streaming / AI unlock checks (Sa3ura hub fork); null when the hub sent none. */
+  unlock: UnlockInfo | null
   siteConfig?: Partial<SiteConfig> | null
   sysConfig?: SysConfig
   hostname?: string

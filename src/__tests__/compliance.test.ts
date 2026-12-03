@@ -579,6 +579,7 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
       route_cm: 'CMIN2',
       route_go_ct: 'CN2 GIA',
       route_go_meta: '{"ct":{"route":"CN2 GIA","city":"Shanghai","country":"CN","asn":4134}}',
+      unlock_meta: '{"at":1764000000000,"v4":{"netflix":{"s":"yes","r":"JP"}}}',
     }
     const merged = mergeServerMetrics(withRoutes, {
       cpu: 42,
@@ -587,8 +588,13 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
       route_cu: null as unknown as string,
       route_go_ct: null as unknown as string,
       route_go_meta: undefined,
+      unlock_meta: null as unknown as string,
       timestamp: Date.now(),
     })
+    expect(merged.unlock_meta).toBe(withRoutes.unlock_meta)
+    expect(serverToNode(merged, null).unlock?.rows.map((r) => r.key)).toEqual(['netflix'])
+    // Upstream hubs send no unlock results: nothing to show.
+    expect(serverToNode(baseServer, null).unlock).toBeNull()
     expect(merged.route_ct).toBe('CN2 GIA')
     expect(merged.route_cu).toBe('9929')
     expect(merged.route_cm).toBe('CMIN2')

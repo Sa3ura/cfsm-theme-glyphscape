@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card"
 import { Flag, hasFlag } from "@/components/Flag"
 import { CardPing, type OpenNode } from "@/components/CardPing"
 import { Meter } from "@/components/Meter"
+import { UnlockStrip } from "@/components/UnlockBadges"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
@@ -342,6 +343,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
               {t("累计")} {bytes(node.total_tx)}
             </span>
           </div>
+          {node.unlock && <UnlockStrip info={node.unlock} className="mt-2.5" />}
           <CardPing node={node} onOpen={onOpen} />
           </div>
           {offline && <OfflineVeil node={node} />}
