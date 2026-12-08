@@ -65,9 +65,13 @@ function Segmented<T extends string>({
       >
         <span
           aria-hidden
-          className={cn("settings-thumb absolute top-0.5 bottom-0.5 left-0.5 rounded bg-card shadow-xs", index < 0 && "opacity-0")}
+          className={cn("settings-thumb absolute top-0.5 bottom-0.5 left-0.5", index < 0 && "opacity-0")}
           style={{ width: `calc((100% - 0.25rem) / ${items.length})`, transform: `translateX(${Math.max(0, index) * 100}%)` }}
-        />
+        >
+          {/* Inset 1px more inside its column (3px from the track in all), with the track's
+              radius less that gap so the corners follow the track's curve. */}
+          <span className="absolute inset-px rounded-[calc(var(--radius-md)-3px)] bg-card shadow-xs" />
+        </span>
         {items.map(([val, lbl]) => (
           <button
             key={val}
@@ -76,7 +80,7 @@ function Segmented<T extends string>({
             aria-checked={value === val}
             onClick={() => onChange(val)}
             className={cn(
-              "relative z-10 cursor-pointer rounded px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              "relative z-10 cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               value === val ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
