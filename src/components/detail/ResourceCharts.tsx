@@ -400,8 +400,9 @@ const CountsPanel = memo(function CountsPanel({ d }: { d: Draw }) {
 
 /**
  * The resource panels. Memoised, and given only values memoised on the history
- * and plain numbers, so the live push every two seconds -- a new `node` with the
- * same totals -- re-renders the facts above and not these.
+ * and plain numbers, so a push -- a new `node` with the same totals -- re-renders
+ * the facts above and not these, except at the shortest range, where the push
+ * also carries the history on (see `withLive`).
  *
  * Drawn in stages (see `useStages`): the strip and CPU in the commit that
  * brings the answer, then memory, network, disk and the counts, one at a time. Until its turn a panel keeps the previous answer, or on its

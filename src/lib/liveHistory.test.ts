@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest'
+
+import type { Node } from './api'
+import type { MappedHistory } from './cfsmAdapter'
+import { addSample, LIVE_HOURS, liveSample, withLive, type LiveSample } from './liveHistory'
+
+const MB = 1024 * 1024
+
+function node(server: Record<string, unknown>, extra: Partial<Node> = {}): Node {
+  return {
+    online: true,
+    metrics: {
+      uptime: 0, cpu: 12, load: [0, 0, 0], mem_total: 1024 * MB, mem_used: 256 * MB, swap_total: 0, swap_used: 0,
+      disk_total: 0, disk_used: 10 * MB, net_rx: 1000, net_tx: 500, total_rx: 0, total_tx: 0, month_rx: 0, month_tx: 0,
+      tcp: 30, udp: 4, procs: 90,
+    },
+    cfsmServer: { timestamp: 1_700_000_000, last_updated: 1_700_000_005_000, ...server },
+    siteConfig: null,
+    ...extra,
+  } as unknown as Node
+}
+
+function sample(ts: number, over: Partial<LiveSample> = {}): LiveSample {
+  return { ts, cpu: 10, mem_used: 1, swap_used: 2, disk_used: 3, net_rx: 100, net_tx: 50, tcp: 1, udp: 2, procs: 3, probes: [], ...over }
+}
+
+function history(rows: number[], step = 10, over: Partial<MappedHistory> = {}): MappedHistory {
+  return {
+    metrics: rows.map((ts) => ({ ts, cpu: 1, mem_used: 1, disk_used: 1, net_rx: 1, net_tx: 1, swap_used: 0, tcp: 0, udp: 0, procs: 0 })),
+    ping: rows.map((ts) => ({ task_id: 1, ts, latency: 40 })),
+    probes: { 1: 'CT' },
+    loss: {},
+    step,
+    rows: [],
+    ...over,
+  }
+}
+
+describe('liveSample', () => {
+  it('reads the sample time in ms, and the probes as the history does', () => {
+    const s = liveSample(node({ ping_ct: 35, loss_ct: 2, ping_cu: null, ping_cm: false, loss_cm: false, ping_bd: 0 }))!
+    expect(s.ts).toBe(1_700_000_000_000)
+    expect(s.cpu).toBe(12)
+    expect(s.probes).toEqual([
+      { id: 1, name: expect.any(String), latency: 35, loss: 2 },
+      { id: 2, name: expect.any(String), latency: null, loss: 100 },
+      { id: 4, name: 'BGP', latency: 0, loss: 0 },
+    ])
+  })
+
+  it('falls back to the arrival time, and draws nothing for an offline node', () => {
+    expect(liveSample(node({ timestamp: undefined }))!.ts).toBe(1_700_000_005_000)
+    expect(liveSample(node({}, { online: false }))).toBeNull()
+    expect(liveSample(node({}, { metrics: null }))).toBeNull()
+  })
+})
+
+describe('addSample', () => {
+  it('replaces a re-read push, drops an older one and keeps fifteen minutes', () => {
+    let list = addSample([], sample(1_000_000))
+    list = addSample(list, sample(1_000_000, { cpu: 50 }))
+    expect(list).toHaveLength(1)
+    expect(list[0].cpu).toBe(50)
+    expect(addSample(list, sample(999_000))).toBe(list)
+    list = addSample(list, sample(1_000_000 + 16 * 60_000))
+    expect(list.map((s) => s.ts)).toEqual([1_000_000 + 16 * 60_000])
+  })
+
+  it('starts over when the clock goes far back', () => {
+    const list = addSample([sample(100 * 60_000)], sample(60_000))
+    expect(list.map((s) => s.ts)).toEqual([60_000])
+  })
+
+  it('ignores a node with nothing to draw', () => {
+    const list = [sample(1)]
+    expect(addSample(list, null)).toBe(list)
+  })
+})
+
+describe('withLive', () => {
+  it('hands back the history itself when no sample is newer', () => {
+    const h = history([100, 110, 120])
+    expect(withLive(h, [sample(120_000), sample(119_000)], LIVE_HOURS)).toBe(h)
+  })
+
+  it('draws one point per step after the last row: means of rates, last of the rest', () => {
+    const h = history([100, 110, 120])
+    const out = withLive(h, [
+      sample(122_000, { cpu: 10, net_rx: 100, mem_used: 5 }),
+      sample(126_000, { cpu: 30, net_rx: 300, mem_used: 7 }),
+      sample(131_000, { cpu: 50, mem_used: 9, probes: [{ id: 1, name: 'CT', latency: null, loss: 100 }] }),
+    ], LIVE_HOURS)
+    expect(out.metrics.slice(3).map((m) => [m.ts, m.cpu, m.net_rx, m.mem_used])).toEqual([
+      [126, 20, 200, 7],
+      [131, 50, 100, 9],
+    ])
+    // A bucket's probes are its last sample's: the first bucket's had none.
+    expect(out.ping.slice(3)).toEqual([{ task_id: 1, ts: 131, latency: null, loss: 100 }])
+    expect(h.metrics).toHaveLength(3)
+  })
+
+  it('cuts the range to the last hours and a step before', () => {
+    const rows = Array.from({ length: 121 }, (_, i) => i * 10)
+    const out = withLive(history(rows), [sample(1_205_000)], LIVE_HOURS)
+    const from = 1205 - LIVE_HOURS * 3600 - 10
+    expect(out.metrics[0].ts).toBeGreaterThanOrEqual(from)
+    expect(out.metrics[0].ts - 10).toBeLessThan(from)
+    expect(out.ping[0].ts).toBe(out.metrics[0].ts)
+    expect(out.metrics[out.metrics.length - 1].ts).toBe(1205)
+  })
+
+  it('adds no swap or counts to a history without them, and names a new probe', () => {
+    const h = history([100], 10, {
+      metrics: [{ ts: 100, cpu: 1, mem_used: 1, disk_used: 1, net_rx: 1, net_tx: 1 }],
+      probes: {},
+      ping: [],
+    })
+    const out = withLive(h, [sample(105_000, { probes: [{ id: 3, name: 'CM', latency: 0, loss: 0 }] })], LIVE_HOURS)
+    const last = out.metrics[out.metrics.length - 1]
+    expect(last).not.toHaveProperty('swap_used')
+    expect(last).not.toHaveProperty('tcp')
+    expect(out.probes).toEqual({ 3: 'CM' })
+    expect(out.ping).toEqual([{ task_id: 3, ts: 105, latency: 0, loss: undefined }])
+  })
+
+  it('never puts two points at one second', () => {
+    const out = withLive(history([100], 10), [sample(110_000), sample(110_600), sample(120_000), sample(120_400)], LIVE_HOURS)
+    const ts = out.metrics.map((m) => m.ts)
+    expect(ts).toEqual([100, 110, 120])
+  })
+
+  it('starts the chart from the samples when the history is empty', () => {
+    const out = withLive(history([], 60, { step: undefined }), [sample(1_000_000), sample(1_030_000), sample(1_061_000)], LIVE_HOURS)
+    expect(out.metrics.map((m) => m.ts)).toEqual([1000, 1030, 1061])
+    expect(out.metrics[0]).toHaveProperty('tcp')
+  })
+})

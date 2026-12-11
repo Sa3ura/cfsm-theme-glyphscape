@@ -22,7 +22,7 @@ const WINDOW_PROBE_FIELDS: ReadonlyArray<{
 
 type ProbeValue = number | null | false | undefined
 
-function normalizeTsMs(raw: unknown): number {
+export function normalizeTsMs(raw: unknown): number {
   const n = Number(raw || 0)
   if (!Number.isFinite(n) || n <= 0) return 0
   return n < 1e12 ? n * 1000 : n

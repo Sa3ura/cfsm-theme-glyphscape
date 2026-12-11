@@ -11,6 +11,7 @@ import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
 import { getLang, t, tk } from "@/lib/i18n"
 import { mapHistoryToGlyphscape, type MappedHistory } from "@/lib/cfsmAdapter"
+import { addSample, LIVE_HOURS, liveSample, withLive, type LiveSample } from "@/lib/liveHistory"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { UnlockTable } from "@/components/UnlockBadges"
@@ -135,11 +136,24 @@ export function NodeDetail({
   const [, startDrawing] = useTransition()
   const narrow = useNarrow()
 
+  // Every push since the page opened, so the shortest range moves on with the
+  // live data rather than standing where it was read (see `withLive`). Taken in
+  // render, as the node arrives, so each push draws in the commit that brings it.
+  const [tail, setTail] = useState<{ node: Node | null; samples: LiveSample[] }>({ node: null, samples: [] })
+  if (tail.node !== node) {
+    const kept = tail.node?.id === node.id ? tail.samples : []
+    setTail({ node, samples: addSample(kept, liveSample(node)) })
+  }
+
   const entry = loaded[tab]
   const current = entry?.nodeId === node.id ? entry : undefined
-  const data = current?.history ?? null
   const shownHours = current?.hours ?? hours
   const failed = current?.failed ?? ""
+  const history = current?.history ?? null
+  const data = useMemo(
+    () => (history && !failed && shownHours === LIVE_HOURS ? withLive(history, tail.samples, shownHours) : history),
+    [history, failed, shownHours, tail.samples],
+  )
   const stale = !!current && (current.hours !== hours || current.attempt !== attempt)
 
   const area = useRef<HTMLDivElement>(null)

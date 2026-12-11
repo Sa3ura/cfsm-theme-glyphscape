@@ -195,6 +195,8 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
   const ticks = useMemo(() => (g ? fitTicks(time, g) : []), [time, g])
 
   // The hovered row: this chart's own, or the one its sync group points at.
+  // Held as a time, as the group's is, so the live push adding a row on the
+  // right and dropping one on the left leaves the cursor on its minute.
   const [own, setOwn] = useState<number | null>(null)
   const group = useSyncExternalStore(
     sync
@@ -206,13 +208,15 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
       : noSync,
     () => (sync ? sharedOf(sync).ts : null),
   )
-  const active = sync ? (group === null ? -1 : nearest(rows, group)) : own === null ? -1 : own
+  const hovered = sync ? group : own
+  const active = hovered === null ? -1 : nearest(rows, hovered)
   const row = active >= 0 ? rows[active] : null
 
   const point = useCallback(
     (i: number | null) => {
-      if (sync) setShared(sync, i === null ? null : rows[i]?.ts ?? null)
-      else setOwn(i)
+      const ts = i === null ? null : rows[i]?.ts ?? null
+      if (sync) setShared(sync, ts)
+      else setOwn(ts)
     },
     [sync, rows],
   )
