@@ -17,7 +17,7 @@ import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { UnlockTable } from "@/components/UnlockBadges"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
-  axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair,
+  axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair, nextTrafficReset, trafficResetLabel,
   RATE_FLOOR, reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
 } from "@/lib/format"
 
@@ -535,6 +535,7 @@ export function NodeDetail({
                 ].filter(Boolean).join(" · ")}
               />
             )}
+            {showTf && <Fact label={t("流量重置")} value={nextTrafficReset(node.traffic_reset_day) ? `${nextTrafficReset(node.traffic_reset_day)?.date} (UTC) · ${trafficResetLabel(node.traffic_reset_day)}` : trafficResetLabel(node.traffic_reset_day)} />}
             <Fact label={t("实时速率")} value={m ? `↓ ${bytes(m.net_rx, 1)}/s · ↑ ${bytes(m.net_tx, 1)}/s` : null} />
             <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />
             <Fact label={t("延迟")} value={pingNow} />

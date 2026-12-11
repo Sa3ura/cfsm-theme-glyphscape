@@ -81,6 +81,22 @@ export function daysUntil(date?: string | null): number | null {
   return Math.ceil((target - Date.now()) / 86400000)
 }
 
+/** Agent billing periods start at midnight UTC, clamped to the last day of short months. */
+export function nextTrafficReset(day: number, now = new Date()): { date: string; days: number } | null {
+  if (!Number.isInteger(day) || day < 1 || day > 31 || !Number.isFinite(now.getTime())) return null
+  const year = now.getUTCFullYear(), month = now.getUTCMonth()
+  const target = (m: number) => Date.UTC(year, m, Math.min(day, new Date(Date.UTC(year, m + 1, 0)).getUTCDate()))
+  const thisMonth = target(month)
+  const next = thisMonth > now.getTime() ? thisMonth : target(month + 1)
+  return { date: new Date(next).toISOString().slice(0, 10), days: Math.ceil((next - now.getTime()) / 86_400_000) }
+}
+
+/** Compact countdown, with the exact UTC date available to the caller. */
+export function trafficResetLabel(day: number): string {
+  const reset = nextTrafficReset(day)
+  return reset ? t("{n} 天后重置", { n: reset.days }) : day === 0 ? t("不重置") : ""
+}
+
 /**
  * No expiry and no traffic cap are both rendered as the absence of a ceiling.
  * U+221E rather than the emoji, which arrives as a coloured tile from whatever

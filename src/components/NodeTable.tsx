@@ -7,7 +7,7 @@ import { RouteStrip } from "@/components/RouteBadge"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
-import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, uptime } from "@/lib/format"
+import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficResetLabel, nextTrafficReset, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { openInNewTab } from "@/lib/route"
 import { cn } from "@/lib/utils"
@@ -128,6 +128,11 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
         ) : (
           <div className="tnum text-xs">
             {bytes(used)} <span className="text-muted-foreground">· {t(FOREVER)}</span>
+          </div>
+        )}
+        {trafficResetLabel(n.traffic_reset_day) && (
+          <div className="tnum mt-1 truncate text-[11px] text-muted-foreground" title={nextTrafficReset(n.traffic_reset_day) ? `${nextTrafficReset(n.traffic_reset_day)?.date} (UTC)` : undefined}>
+            {trafficResetLabel(n.traffic_reset_day)}
           </div>
         )}
       </div>

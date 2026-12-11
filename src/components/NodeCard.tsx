@@ -6,12 +6,13 @@ import { Card } from "@/components/ui/card"
 import { Flag, hasFlag } from "@/components/Flag"
 import { CardPing, type OpenNode } from "@/components/CardPing"
 import { Meter } from "@/components/Meter"
+import { TrafficResetCompact } from "@/components/TrafficResetCompact"
 import { NodeLink } from "@/components/NodeLink"
 import { UnlockStrip } from "@/components/UnlockBadges"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
-import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
+import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, seenAt, sinceSeen,  uptime } from "@/lib/format"
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
 import { osIconFile } from "@/lib/osIcon"
@@ -320,6 +321,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
                 empty={t(FOREVER)}
                 warn={TRAFFIC_WARN}
                 foot={trafficFoot(node)}
+                labelDetail={<TrafficResetCompact day={node.traffic_reset_day} />}
               />
             ) : (
               <Meter
