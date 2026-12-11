@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { InIcon, OutIcon } from "@/components/icons"
 
-import { daysLeft, deployed } from "@/components/NodeCard"
+import { daysLeft, deployed, showsTraffic } from "@/components/NodeCard"
 import { Regions } from "@/components/Regions"
 import { evenGrain, SPEED_WINDOW, throughput, type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
@@ -198,7 +198,11 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
 }) {
   const online = nodes.filter((n) => n.online)
   const offline = nodes.filter((n) => !n.online && deployed(n))
-  const add = (pick: (n: Node) => number) => nodes.reduce((total, n) => total + pick(n), 0)
+  // Traffic adds up only the sites that show it, as their cards do.
+  const metered = nodes.filter(showsTraffic)
+  const add = (pick: (n: Node) => number) => metered.reduce((total, n) => total + pick(n), 0)
+  // Hidden only when every node's site hides it, so it does not blink out while nodes load.
+  const showTraffic = nodes.length === 0 || metered.length > 0
   const history = throughput(nodes.map((n) => n.id))
   const now = history.at(-1) ?? { rx: 0, tx: 0 }
   const busiest = pickHeroPeak(online, peak)
@@ -288,10 +292,12 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
       <Wake ids={nodes.map((n) => n.id)} />
 
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-5 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
-        <Stat wide label={t("本月流量")} foot={`${t("累计")} ↓${bytes(add((n) => n.total_rx))} ↑${bytes(add((n) => n.total_tx))}`}>
-          <span className="tnum whitespace-nowrap">↓ {bytes(add((n) => n.month_rx))}</span>
-          <span className="tnum ml-3 whitespace-nowrap text-muted-foreground">↑ {bytes(add((n) => n.month_tx))}</span>
-        </Stat>
+        {showTraffic && (
+          <Stat wide label={t("本月流量")} foot={`${t("累计")} ↓${bytes(add((n) => n.total_rx))} ↑${bytes(add((n) => n.total_tx))}`}>
+            <span className="tnum whitespace-nowrap">↓ {bytes(add((n) => n.month_rx))}</span>
+            <span className="tnum ml-3 whitespace-nowrap text-muted-foreground">↑ {bytes(add((n) => n.month_tx))}</span>
+          </Stat>
+        )}
         {cost && (
           <Stat label={t("月均支出")} foot={spend.count ? spent.second : t("还没有填写价格")}>
             <span className="tnum">{spend.count ? spent.first : "—"}</span>

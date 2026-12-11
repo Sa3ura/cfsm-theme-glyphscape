@@ -12,7 +12,7 @@ import { UnlockStrip } from "@/components/UnlockBadges"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
-import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, seenAt, sinceSeen,  uptime } from "@/lib/format"
+import { bytes, cycle, daysUntil, FOREVER, money, nextTrafficReset, osName, pair, percent, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
 import { osIconFile } from "@/lib/osIcon"
@@ -32,6 +32,11 @@ export function monthUsage(node: Node): number {
     default:
       return rx + tx
   }
+}
+
+/** Whether the node's site lets visitors see its traffic: usage, totals and reset day alike. */
+export function showsTraffic(node: Node) {
+  return node.sysConfig?.show_tf !== false
 }
 
 export function deployed(node: Node) {
@@ -248,7 +253,15 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
   const days = daysLeft(node)
   const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
-  const showTf = node.sysConfig?.show_tf !== false
+  const showTf = showsTraffic(node)
+  // Made from the two figures alone, so the traffic meter's memo holds between pushes.
+  const reset = nextTrafficReset(node.traffic_reset_day)
+  const resetDays = reset?.days
+  const resetDate = reset?.date
+  const resetDetail = useMemo(
+    () => (resetDays !== undefined && resetDate ? <TrafficResetCompact days={resetDays} date={resetDate} /> : undefined),
+    [resetDays, resetDate],
+  )
   const offline = !node.online && deployed(node)
   const status = statusOf(node)
 
@@ -321,7 +334,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
                 empty={t(FOREVER)}
                 warn={TRAFFIC_WARN}
                 foot={trafficFoot(node)}
-                labelDetail={<TrafficResetCompact day={node.traffic_reset_day} />}
+                labelDetail={resetDetail}
               />
             ) : (
               <Meter

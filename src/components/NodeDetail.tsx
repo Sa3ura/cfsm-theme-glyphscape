@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react"
 
 import { Skeleton } from "@/components/ui/skeleton"
-import { daysLeft, monthUsage } from "@/components/NodeCard"
+import { daysLeft, monthUsage, showsTraffic } from "@/components/NodeCard"
 import { LatencyChart, type PingRow } from "@/components/detail/LatencyChart"
 import { ResourceCharts, ResourceSkeleton } from "@/components/detail/ResourceCharts"
 import {
@@ -426,7 +426,9 @@ export function NodeDetail({
   const days = daysLeft(node)
   const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
-  const showTf = node.sysConfig?.show_tf !== false
+  const showTf = showsTraffic(node)
+  const reset = nextTrafficReset(node.traffic_reset_day)
+  const resetLabel = trafficResetLabel(node.traffic_reset_day)
   const worth = showPrice ? remaining(node, days) : null
   const both = (amount: number) => {
     const c = convert(amount, node.currency, rates)
@@ -535,7 +537,7 @@ export function NodeDetail({
                 ].filter(Boolean).join(" · ")}
               />
             )}
-            {showTf && <Fact label={t("流量重置")} value={nextTrafficReset(node.traffic_reset_day) ? `${nextTrafficReset(node.traffic_reset_day)?.date} (UTC) · ${trafficResetLabel(node.traffic_reset_day)}` : trafficResetLabel(node.traffic_reset_day)} />}
+            {showTf && <Fact label={t("流量重置")} value={reset ? `${reset.date} (UTC) · ${resetLabel}` : resetLabel} />}
             <Fact label={t("实时速率")} value={m ? `↓ ${bytes(m.net_rx, 1)}/s · ↑ ${bytes(m.net_tx, 1)}/s` : null} />
             <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />
             <Fact label={t("延迟")} value={pingNow} />

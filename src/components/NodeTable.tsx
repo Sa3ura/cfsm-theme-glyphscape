@@ -1,7 +1,7 @@
 import { memo } from "react"
 
 import { PingCell, type OpenNode } from "@/components/CardPing"
-import { Country, daysLeft, deployed, monthUsage } from "@/components/NodeCard"
+import { Country, daysLeft, deployed, monthUsage, showsTraffic } from "@/components/NodeCard"
 import { NodeLink } from "@/components/NodeLink"
 import { RouteStrip } from "@/components/RouteBadge"
 import { Card } from "@/components/ui/card"
@@ -12,8 +12,18 @@ import { t } from "@/lib/i18n"
 import { openInNewTab } from "@/lib/route"
 import { cn } from "@/lib/utils"
 
-const COLUMNS_PING = "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3"
-const COLUMNS_NO_PING = "grid grid-cols-[minmax(11rem,2.3fr)_minmax(5rem,0.95fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.95fr))_minmax(6rem,1.1fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3"
+// Written out whole for Tailwind to find: with and without the latency and traffic columns.
+const COLUMNS = {
+  ping: {
+    traffic: "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
+    none: "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
+  },
+  plain: {
+    traffic: "grid grid-cols-[minmax(11rem,2.3fr)_minmax(5rem,0.95fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.95fr))_minmax(6rem,1.1fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
+    none: "grid grid-cols-[minmax(11rem,2.3fr)_minmax(5rem,0.95fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.95fr))_minmax(6rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
+  },
+}
+const columnsFor = (ping: boolean, traffic: boolean) => COLUMNS[ping ? "ping" : "plain"][traffic ? "traffic" : "none"]
 
 const Bar = memo(function Bar({ pct, foot }: { pct: number | null; foot?: string }) {
   if (pct === null) return <span className="text-muted-foreground">—</span>
@@ -37,10 +47,12 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
   primary: "CNY" | "USD"
   onOpen: OpenNode
 }) {
-  const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
+  // One column for every site: it stays while any of them shows traffic.
+  const traffic = nodes.some(showsTraffic)
+  const columns = columnsFor(ping, traffic)
   return (
     <Card className="flex-col overflow-x-auto bg-card">
-      <div className={ping ? "min-w-[72rem]" : "min-w-[62rem]"}>
+      <div className={ping ? (traffic ? "min-w-[72rem]" : "min-w-[65rem]") : traffic ? "min-w-[62rem]" : "min-w-[55rem]"}>
         <div className={cn(columns, "border-b px-4 py-2.5 text-xs text-muted-foreground")}>
           <span>{t("节点")}</span>
           <span>{t("状态")}</span>
@@ -49,21 +61,22 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
           <span>{t("硬盘")}</span>
           <span>{t("网速")}</span>
           {ping && <span>{t("延迟")}</span>}
-          <span>{t("本期流量")}</span>
+          {traffic && <span>{t("本期流量")}</span>}
           <span>{price ? t("价格 · 剩余") : t("到期")}</span>
         </div>
         {nodes.map((n) => (
-          <Row key={n.id} n={n} price={price} ping={ping} rates={rates} primary={primary} onOpen={onOpen} />
+          <Row key={n.id} n={n} price={price} ping={ping} traffic={traffic} rates={rates} primary={primary} onOpen={onOpen} />
         ))}
       </div>
     </Card>
   )
 }
 
-const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
+const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen }: {
   n: Node
   price: boolean
   ping: boolean
+  traffic: boolean
   rates: Rates
   primary: "CNY" | "USD"
   onOpen: OpenNode
@@ -71,12 +84,14 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
   const pick = (both: { cny: number; usd: number }) => (primary === "CNY" ? money(both.cny, "CNY") : money(both.usd, "USD"))
   const m = n.metrics
   const used = monthUsage(n)
+  const reset = nextTrafficReset(n.traffic_reset_day)
+  const resetLabel = trafficResetLabel(n.traffic_reset_day)
   const days = daysLeft(n)
   const left = remaining(n, days)
   const worth = left === null ? null : convert(left, n.currency, rates)
   const code = n.currency.toUpperCase()
   const billed = n.price > 0 && code !== "CNY" && code !== "USD" ? convert(n.price, code, rates) : null
-  const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
+  const columns = columnsFor(ping, traffic)
   const showPrice = price && n.priced && n.sysConfig?.show_price !== false
   return (
     <div
@@ -122,20 +137,28 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
         <div className="mt-0.5 truncate"><span className="text-tx">↑</span> {m ? rate(m.net_tx) : "—"}</div>
       </div>
       {ping && <PingCell node={n} onOpen={onOpen} />}
-      <div className="min-w-0">
-        {n.traffic_limit > 0 ? (
-          <Bar pct={percent(used, n.traffic_limit)} foot={`${bytes(used)} / ${bytes(n.traffic_limit)}`} />
-        ) : (
-          <div className="tnum text-xs">
-            {bytes(used)} <span className="text-muted-foreground">· {t(FOREVER)}</span>
-          </div>
-        )}
-        {trafficResetLabel(n.traffic_reset_day) && (
-          <div className="tnum mt-1 truncate text-[11px] text-muted-foreground" title={nextTrafficReset(n.traffic_reset_day) ? `${nextTrafficReset(n.traffic_reset_day)?.date} (UTC)` : undefined}>
-            {trafficResetLabel(n.traffic_reset_day)}
-          </div>
-        )}
-      </div>
+      {traffic && (
+        <div className="min-w-0" data-cell="traffic">
+          {!showsTraffic(n) ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <>
+              {n.traffic_limit > 0 ? (
+                <Bar pct={percent(used, n.traffic_limit)} foot={`${bytes(used)} / ${bytes(n.traffic_limit)}`} />
+              ) : (
+                <div className="tnum text-xs">
+                  {bytes(used)} <span className="text-muted-foreground">· {t(FOREVER)}</span>
+                </div>
+              )}
+              {resetLabel && (
+                <div className="tnum mt-1 truncate text-[11px] text-muted-foreground" title={reset ? `${reset.date} (UTC)` : undefined}>
+                  {resetLabel}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
       <div className="tnum min-w-0 text-xs">
         {showPrice && (
           <div className="truncate" data-tip={billed ? t("账单 {v}", { v: money(n.price, code) }) : undefined}>
