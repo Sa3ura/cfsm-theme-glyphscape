@@ -32,6 +32,7 @@ import { applyPalette, applyScene, transitionPalette } from "@/lib/palette"
 import { preloadPond } from "@/lib/pond"
 import { preloadRealm } from "@/lib/realm"
 import { useRates } from "@/lib/rates"
+import { buildHashUrl, type DetailTab } from "@/lib/route"
 import { resolveCustomSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
 import { cn } from "@/lib/utils"
 import type { SiteConfig } from "@/types/cfsm"
@@ -84,8 +85,6 @@ function removeStored(key: string) {
   }
 }
 
-type DetailTab = "resources" | "latency"
-
 function revealCharts(smooth: boolean) {
   const area = document.getElementById("node-charts")
   if (!area) return false
@@ -113,12 +112,6 @@ function parseHashRoute(): { id: string | null; tab: DetailTab } {
   const params = new URLSearchParams(hashQuery || location.search)
   const tab: DetailTab = id !== null && params.get("tab") === "latency" ? "latency" : "resources"
   return { id, tab }
-}
-
-function buildHashUrl(id: string | null, tab: DetailTab): string {
-  if (id === null) return "#/"
-  const enc = encodeURIComponent(id)
-  return tab === "latency" ? `#/server/${enc}?tab=latency` : `#/server/${enc}`
 }
 
 const MOTION = matchMedia("(prefers-reduced-motion: reduce)")
@@ -378,7 +371,7 @@ export default function App() {
   const canFetchServers = !configLoading && !configError && !!primaryConfig && !authRequired && !turnstileRequired
   const [open, detailTab, go, setDetailTab] = useNodeRoute()
 
-  const { nodes, error, wsDown, resumeWs, retryWs, reloadNow } = useCfsmNodes({
+  const { nodes, error, wsDown, resumeWs, retryWs, reloadNow, retryLoad } = useCfsmNodes({
     ready: canFetchServers,
     sites,
     primaryConfig,
@@ -709,6 +702,12 @@ export default function App() {
               dark={dark}
               onVerified={handleTurnstileVerified}
             />
+          ) : !nodes && error ? (
+            <div className="py-10">
+              <EmptyState alert title={t("加载节点列表失败")} action={{ label: t("重试"), onClick: () => void retryLoad() }}>
+                {error !== tk("加载节点列表失败") && t(error)}
+              </EmptyState>
+            </div>
           ) : (
             <>
               {error && <p className="text-sm text-destructive">{t(error)}</p>}

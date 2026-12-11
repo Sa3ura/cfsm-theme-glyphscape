@@ -2,12 +2,14 @@ import { memo } from "react"
 
 import { PingCell, type OpenNode } from "@/components/CardPing"
 import { Country, daysLeft, deployed, monthUsage } from "@/components/NodeCard"
+import { NodeLink } from "@/components/NodeLink"
 import { RouteStrip } from "@/components/RouteBadge"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { openInNewTab } from "@/lib/route"
 import { cn } from "@/lib/utils"
 
 const COLUMNS_PING = "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3"
@@ -81,7 +83,9 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
       role="button"
       data-node={n.id}
       tabIndex={0}
-      onClick={() => onOpen(n.id)}
+      onClick={(e) => openInNewTab(e, n.id) || onOpen(n.id)}
+      onAuxClick={(e) => openInNewTab(e, n.id)}
+      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(n.id))}
       className={cn(
         columns,
@@ -93,7 +97,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
           <Country node={n} />
-          <span className="truncate text-sm font-medium" data-tip={n.name} data-tip-overflow="">{n.name}</span>
+          <span className="truncate text-sm font-medium" data-tip={n.name} data-tip-overflow=""><NodeLink id={n.id}>{n.name}</NodeLink></span>
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
           {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? t("{n} 核", { n: n.cpu_cores }) : ""].filter(Boolean).join(" · ") || t("等待首次上报")}

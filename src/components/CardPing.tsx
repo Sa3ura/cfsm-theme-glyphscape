@@ -8,6 +8,7 @@ import { rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
 import { carrierName, routeText, type RouteEntry } from "@/lib/routeType"
+import { openInNewTab } from "@/lib/route"
 import { cn } from "@/lib/utils"
 
 export type PingStyle = "blocks" | "chart" | "compact"
@@ -1199,7 +1200,8 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
         role={clickable ? "button" : undefined}
         tabIndex={clickable ? 0 : undefined}
         aria-label={clickable ? t("查看网络延迟图表") : undefined}
-        onClick={clickable ? (e) => { e.stopPropagation(); onOpen(node.id, "latency") } : undefined}
+        onClick={clickable ? (e) => { e.stopPropagation(); if (!openInNewTab(e, node.id, "latency")) onOpen(node.id, "latency") } : undefined}
+        onAuxClick={clickable ? (e) => { e.stopPropagation(); openInNewTab(e, node.id, "latency") } : undefined}
         onKeyDown={clickable ? (e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault()
@@ -1265,7 +1267,8 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
       tabIndex={clickable ? 0 : undefined}
       aria-label={clickable ? t("查看网络延迟图表") : undefined}
       data-tip={cellTip}
-      onClick={clickable ? (e) => { e.stopPropagation(); onOpen(node.id, "latency") } : undefined}
+      onClick={clickable ? (e) => { e.stopPropagation(); if (!openInNewTab(e, node.id, "latency")) onOpen(node.id, "latency") } : undefined}
+      onAuxClick={clickable ? (e) => { e.stopPropagation(); openInNewTab(e, node.id, "latency") } : undefined}
       onKeyDown={clickable ? (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault()

@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card"
 import { Flag, hasFlag } from "@/components/Flag"
 import { CardPing, type OpenNode } from "@/components/CardPing"
 import { Meter } from "@/components/Meter"
+import { NodeLink } from "@/components/NodeLink"
 import { UnlockStrip } from "@/components/UnlockBadges"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
@@ -14,6 +15,7 @@ import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, s
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
 import { osIconFile } from "@/lib/osIcon"
+import { openInNewTab } from "@/lib/route"
 import { cn } from "@/lib/utils"
 
 export function monthUsage(node: Node): number {
@@ -209,7 +211,7 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, show
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-1.5">
           <Country node={node} />
-          <h3 className="truncate font-medium @max-[20rem]:text-[14px] @max-[20rem]:tracking-tight" data-tip={name} data-tip-overflow="">{name}</h3>
+          <h3 className="truncate font-medium @max-[20rem]:text-[14px] @max-[20rem]:tracking-tight" data-tip={name} data-tip-overflow=""><NodeLink id={node.id}>{name}</NodeLink></h3>
         </div>
         <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           {os && <OsIcon os={os} apiBase={node.apiBase} />}
@@ -251,7 +253,10 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
 
   return (
     <Card
-      onClick={() => onOpen(node.id)}
+      onClick={(e) => openInNewTab(e, node.id) || onOpen(node.id)}
+      onAuxClick={(e) => openInNewTab(e, node.id)}
+      // A middle press would otherwise start the browser's autoscroll.
+      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       data-node={node.id}
       className={cn(
         "@container min-w-0 cursor-pointer flex-col p-4 transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",

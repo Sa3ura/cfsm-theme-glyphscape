@@ -448,5 +448,13 @@ export function useCfsmNodes({
     if (loaded) startWsForServers(loaded, openNodeId)
   }, [loadSnapshot, startWsForServers, openNodeId])
 
-  return { nodes, error, wsDown, resumeWs, retryWs, reloadNow }
+  // The first snapshot failing leaves nothing to retry it (the socket, and its
+  // visibility and reconnect reloads, start only once one has loaded). The error
+  // clears first, so the skeleton shows while the request is out.
+  const retryLoad = useCallback(async () => {
+    setError(null)
+    await reloadNow()
+  }, [reloadNow])
+
+  return { nodes, error, wsDown, resumeWs, retryWs, reloadNow, retryLoad }
 }
