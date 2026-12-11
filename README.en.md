@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | [繁體中文](README.zh-TW.md) | **English**
 
+![Glyphscape cover](docs/screenshots/cover.jpg)
+
 A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor/)**. It keeps the header's switchable **koi pond** and **ghost realm** ASCII scenes, the dot-matrix globe, homepage latency in several styles (blocks, chart, values), cost in two currencies and history charts on the detail page, and is rebuilt around CF-Server-Monitor's public API and D1 quota rules.
 
 ## Screenshots
@@ -46,7 +48,13 @@ A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://gith
   - The results come from `unlock-check.sh` on nodes of the [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) fork; anonymous visitors see them only once the admin turns on "Show unlock results publicly". Without the field nothing is shown.
 - **Cards without latency probes**: **Auto** (default: Fill when some node shows latency, otherwise Tight), **Tight** (the card closes up), **Fill** (draws the node's own live upload/download chart instead) or **Ghost** (an empty skeleton in the current style).
 - **Offline cards**: an offline node's figures are blurred into a skeleton, with "Offline N min" and the time it was last seen on top. Nodes not yet connected are marked separately.
-- **Card and table views**. The header can show the node with the highest **CPU, memory or bandwidth**.
+- **Card and table views**. The header can show the node with the highest **CPU, memory or bandwidth**. A Ctrl / ⌘ / Shift click, a middle click, or Ctrl / ⌘ / Shift + Enter on the keyboard opens a node in a new tab (from its latency rows, straight on the Latency tab). The node name is a real link, so the browser menu can copy its address.
+- **Live connection status and offline detection**:
+  - When the live connection has been down for 5 seconds, a notice at the foot of the page says "Live connection lost; figures may be out of date", with a Reconnect button. When the site's session time limit pauses live updates, Resume live picks them up again.
+  - A quiet connection is sent a heartbeat, and one that stops answering is dropped and reconnected. After a gap of 10 seconds or more, the node data is reloaded on reconnecting, so changes made while disconnected are not missed.
+  - A node that stops reporting for over 5 minutes is shown offline without waiting for another push. With several sites, one site's connection being down does not hold back the others.
+  - If the node list fails to load at first, the page says why and offers a Retry button.
+- **Live detail charts**: the 10 min, 30 min and 1 h ranges keep moving with the WebSocket pushes, without extra requests to the backend. Ranges of 6 hours and more are the backend's per-period aggregates and are read only when the page opens or the range changes. Uptime breaks where the chart lines break, so a node that reports at irregular intervals is not counted as down.
 - **Three UI languages**: Simplified Chinese, Traditional Chinese and English. The language follows, in order, the one the visitor picked in the admin panel (the two stay in sync), the site's default language and the browser. The admin panel's Japanese, Indonesian, French and Spanish show in English for now.
 - **Follows the admin settings**: the site logo and favicon uploaded in the admin panel, the default color scheme and language, and the price, expiration and traffic quota switches under "Display Options". Supports the 1-second throttled WebSocket stream, pausing on `visibilitychange`, and all four access combinations (`is_public × turnstile_enabled`).
 - **Cost in two currencies and an interactive dot-matrix globe**:
@@ -83,6 +91,8 @@ A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://gith
   The Worker caches a branch URL for 1 hour. A commit SHA URL takes effect at once.
 - **The homepage latency lines start over after a reload.**
   With "Show Node Details on Home" off in the admin panel, homepage latency builds up only in the open page's memory. Turn it on to show the last 2 hours on first paint.
+- **The detail charts at 6 hours and more do not update by themselves.**
+  Past an hour the backend stores per-period aggregates, so those ranges are read only when the page opens or the range changes. The 10 min to 1 h ranges update with the live pushes.
 
 ## Local development
 
