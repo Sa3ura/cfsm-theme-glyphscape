@@ -314,23 +314,103 @@ export function quarters(top: number): number[] {
 }
 
 /**
- * `rows` with an empty row in each gap over twice their usual spacing, where a
- * chart breaks its line rather than drawing a straight one across a stretch with
+ * `rows` with an empty row in each gap over twice their usual spacing (and over
+ * `least`, see `Spacing`), where a chart breaks its line rather than drawing a straight one across a stretch with
  * no samples -- a day offline would read as a day of steady load. The usual
  * spacing is the median gap rather than the hub's bucket: an agent reporting
  * every few minutes leaves a row only every few buckets.
  *
- * The row at `joined`, if any, is drawn on from the one before it whatever the
- * gap: there the gap is in what the page heard, not in the node's reports.
+ * See `Spacing` for `joined`, `floor` and `least`.
  */
-export function withGaps<T extends { ts: number }>(rows: T[], joined?: number): (T | { ts: number })[] {
-  const gaps = rows.slice(1).map((r, i) => r.ts - rows[i].ts).sort((a, b) => a - b)
-  // The lower median: of two gaps, the shorter is the spacing and the longer
-  // the one in question.
-  const usual = gaps[(gaps.length - 1) >> 1]
-  return rows.flatMap((r, i) =>
-    i > 0 && r.ts !== joined && r.ts - rows[i - 1].ts > 2 * usual ? [{ ts: (r.ts + rows[i - 1].ts) / 2 }, r] : [r],
-  )
+export function withGaps<T extends { ts: number }>(rows: T[], spacing: Spacing = {}): (T | { ts: number })[] {
+  const gap = isGap(rows.map((r) => r.ts), spacing)
+  return rows.flatMap((r, i) => (i > 0 && gap(rows[i - 1].ts, r.ts) ? [{ ts: (r.ts + rows[i - 1].ts) / 2 }, r] : [r]))
+}
+
+/**
+ * How a series' gaps are read. `joined` is the time of a row drawn on from the
+ * one before it whatever the gap: there the gap is in what the page heard, not
+ * in the node's reports. `floor` is the least the usual spacing can be (see
+ * `usualGap`). `least` is the shortest silence that is ever a gap: the hub calls
+ * a node offline after five minutes without a report, and breaks its own
+ * charts' lines there, and an agent that reports every 60 or 120 seconds as it
+ * sees fit, a little late at times, sent one 139 s after the last with a
+ * median of a minute.
+ */
+export type Spacing = { joined?: number; floor?: number; least?: number }
+
+/** Whether the stretch from one row to the next, in `times`, is a gap in the node's reports. */
+function isGap(times: number[], { joined, floor = 0, least = 0 }: Spacing): (from: number, to: number) => boolean {
+  const usual = usualGap(times, floor)
+  return (from, to) => to !== joined && to - from > Math.max(2 * usual, least)
+}
+
+/**
+ * The usual spacing of `times`, in order: the lower median of the gaps, since
+ * of two gaps the shorter is the spacing and the longer the one in question.
+ * At least `floor`, the history's own spacing: the live point still filling
+ * lies a second or two after the one before it, and of three rows that gap is
+ * the lower median, by which every real one read as a gap.
+ */
+function usualGap(times: number[], floor = 0): number {
+  const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b)
+  return Math.max(floor, gaps[(gaps.length - 1) >> 1] ?? 0)
+}
+
+/** How much of the window a node was reporting: the whole, and each slice of it. */
+export type Reporting = { up: number; slices: { up: number; from: number; to: number }[] }
+
+/**
+ * How much of `window` the node behind rows at `times` (ms, in order) was
+ * reporting: overall, from its first row to its last, and in each of `count`
+ * slices of the window. Null below three rows, too few to know the spacing.
+ *
+ * A stretch that is no gap by the rule `withGaps` breaks the line by is
+ * reporting (see `Spacing`): an agent that reports every 60 to 120 seconds as
+ * it sees fit has a median of about a minute, and counting each two-minute
+ * report as a missed one read a node up all hour as 83 % up. A gap is down but
+ * for half the usual spacing at each end, the stretch its rows stand for. A
+ * slice before the first row, past an allowance for where the window meets the
+ * answer, is down, as one after the last of a node gone offline is; one partly
+ * reporting is the share that was.
+ */
+export function reporting(
+  times: number[], window: [number, number], count: number, spacing: Spacing = {},
+): Reporting | null {
+  if (times.length < 3) return null
+  const usual = usualGap(times, spacing.floor)
+  const gap = isGap(times, spacing)
+  const half = usual / 2
+  const spans: [number, number][] = []
+  const add = (a: number, b: number) => {
+    const last = spans[spans.length - 1]
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b)
+    else spans.push([a, b])
+  }
+  // The report before the first fell just outside what the hub was asked for,
+  // up to a gap the rule allows before it, and the window ends at the last row,
+  // itself up to a gap before the hub's now, so the window starts up to that
+  // much before what was asked. Up to four usual gaps before the first row is
+  // reporting, or the first slice reads partly down on every node: a real one
+  // started up to two before the first, and 160 s at a 61 s median.
+  add(times[0] - 4 * usual, times[0])
+  times.forEach((t, i) => {
+    add(t - half, t + half)
+    const next = times[i + 1]
+    if (next !== undefined && !gap(t, next)) add(t, next)
+  })
+  const covered = (a: number, b: number) =>
+    spans.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0)
+
+  const first = times[0]
+  const last = times[times.length - 1]
+  const [from, to] = window
+  const slices = Array.from({ length: count }, (_, s) => {
+    const a = from + ((to - from) * s) / count
+    const b = from + ((to - from) * (s + 1)) / count
+    return { up: b > a ? covered(a, b) / (b - a) : 0, from: a, to: b }
+  })
+  return { up: last > first ? Math.min(1, covered(first, last) / (last - first)) : 1, slices }
 }
 
 /**

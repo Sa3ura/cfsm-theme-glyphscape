@@ -10,7 +10,7 @@ import {
 import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
 import { getLang, t, tk } from "@/lib/i18n"
-import { mapHistoryToGlyphscape, type MappedHistory } from "@/lib/cfsmAdapter"
+import { mapHistoryToGlyphscape, ONLINE_THRESHOLD_MS, type MappedHistory } from "@/lib/cfsmAdapter"
 import { addSample, isLiveRange, liveSample, withLive, type LiveHistory, type LiveSample } from "@/lib/liveHistory"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
@@ -18,7 +18,7 @@ import { UnlockTable } from "@/components/UnlockBadges"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair,
-  RATE_FLOOR, sinceSeen, snugRateAxis, withGaps,
+  RATE_FLOOR, reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
 } from "@/lib/format"
 
 const TABS = [
@@ -308,10 +308,21 @@ export function NodeDetail({
   }, [data])
 
   // Where the history meets the live points across the hub's cache (see `withLive`).
-  const joinedFrom = data?.joined?.[0]
   const joinedAt = data?.joined?.[1]
+  // How the rows' gaps are read (see `Spacing`): drawn on across where the
+  // history meets the live points, at least the history's own spacing apart,
+  // and never a gap short of the five minutes the hub calls a node offline after.
+  const step = data?.step
+  const spacing = useMemo(
+    (): Spacing => ({
+      joined: joinedAt === undefined ? undefined : joinedAt * 1_000,
+      floor: (step ?? 0) * 1_000,
+      least: ONLINE_THRESHOLD_MS,
+    }),
+    [joinedAt, step],
+  )
   const { chartRows, solo } = useMemo(() => {
-    const rows = withGaps(metricRows, joinedAt === undefined ? undefined : joinedAt * 1_000) as Record<string, unknown>[]
+    const rows = withGaps(metricRows, spacing) as Record<string, unknown>[]
     const soloSet = new Set<string>()
     const has = (r: Record<string, unknown> | undefined, k: string) => r?.[k] !== undefined && r[k] !== null
     rows.forEach((r, i) => {
@@ -323,7 +334,7 @@ export function NodeDetail({
       }
     })
     return { chartRows: rows as { ts: number }[], solo: soloSet }
-  }, [metricRows, joinedAt])
+  }, [metricRows, spacing])
 
   const peak = useMemo(() => ({ cpu: null, net: null }), [])
 
@@ -352,7 +363,6 @@ export function NodeDetail({
     }
   }, [data, node.swap_total])
 
-  const step = data?.step
   const gone = !node.online && step ? Math.floor(sinceSeen(node) / step) : 0
   const lastMetric = metricRows.length ? metricRows[metricRows.length - 1].ts : undefined
   const resourceWindow = useMemo(
@@ -361,35 +371,10 @@ export function NodeDetail({
   )
 
   const availability = useMemo(() => {
-    const rows = data?.metrics ?? []
-    if (!step || rows.length < 3) return null
-    const first = rows[0].ts
-    const buckets = Math.max(2, Math.round((rows[rows.length - 1].ts - first) / step) + 1)
-    const [from, to] = resourceWindow
-    const slicesMax = narrow ? UPTIME_SLICES_NARROW : UPTIME_SLICES
-    const count = Math.max(1, Math.min(slicesMax, rows.length))
-    const presentSet = new Set(rows.map((r) => Math.round((r.ts - first) / step)))
-    // The buckets of a hole the hub's cache left count as reporting.
-    let filled = 0
-    if (joinedFrom !== undefined && joinedAt !== undefined) {
-      const lo = Math.round((joinedFrom - first) / step) + 1
-      const hi = Math.round((joinedAt - first) / step) - 1
-      for (let k = Math.max(0, lo); k <= hi; k++) {
-        if (!presentSet.has(k)) {
-          presentSet.add(k)
-          filled++
-        }
-      }
-    }
-    const slices = Array.from({ length: count }, (_, s) => {
-      const a = from + ((to - from) * s) / count
-      const b = from + ((to - from) * (s + 1)) / count
-      const midBucket = Math.round(((a + b) / 2000 - first) / step)
-      const hit = presentSet.has(midBucket)
-      return { up: hit ? 1 : 0, from: a, to: b }
-    })
-    return { up: Math.min(1, (rows.length + filled) / buckets), slices }
-  }, [data, step, narrow, resourceWindow, joinedFrom, joinedAt])
+    const rows = metricRows
+    const count = Math.max(1, Math.min(narrow ? UPTIME_SLICES_NARROW : UPTIME_SLICES, rows.length))
+    return reporting(rows.map((r) => r.ts), resourceWindow, count, spacing)
+  }, [metricRows, narrow, resourceWindow, spacing])
 
   const shownProbes = useMemo(
     () => pingSeries.filter((s) => !hiddenProbes.includes(s.id)),
