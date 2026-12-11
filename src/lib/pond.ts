@@ -30,36 +30,91 @@ const COARSE = matchMedia("(pointer: coarse), (max-width: 639px)")
 export const sceneDpr = () => (COARSE.matches ? 1 : 2)
 
 /**
- * Calls `measure` once a frame at most whenever the head of the page, `host`,
- * may have moved what lies over a scene: it changed size (the window, data
- * arriving, a filter, the globe's chips wrapping), its contents changed (each
- * push of figures), something inside it scrolled sideways (the chips on a
- * phone), or a font arrived. The scenes sit inside `host` and scroll with it,
- * so a scroll of the page never moves the text against them and needs no
- * measuring; before, the pond re-measured on every frame of a scroll and the
- * realm forced a layout every second. Returns what stops it.
+ * How long text changes in the head of the page wait to be measured after the
+ * last measure: the hero's figures roll to each push over half a second, a
+ * change every frame, and measuring each one (a forced layout and a pass over
+ * every line of text, about a millisecond) came to several milliseconds every
+ * second. A fish fading a quarter second late under a figure that grew by a
+ * digit is not seen.
+ */
+export const TEXT_SETTLE_MS = 250
+
+/**
+ * Calls `measure` whenever the head of the page, `host`, may have moved what
+ * lies over a scene: it changed size (the window, data arriving, a filter, the
+ * globe's chips wrapping), something inside it scrolled sideways (the chips on
+ * a phone), or a font arrived, all measured the next frame; or its text changed
+ * (each push of figures), measured at most once per `TEXT_SETTLE_MS`, the last
+ * change always included. The scenes sit inside `host` and scroll with it, so a
+ * scroll of the page never moves the text against them and needs no measuring;
+ * before, the pond re-measured on every frame of a scroll and the realm forced a
+ * layout every second. While `host` is scrolled out of sight (the scenes then
+ * draw nothing) nothing is measured: a change is only noted, and measured once
+ * it comes back (the engines also measure as they come back into view, so this
+ * one is a guard, not the only measure). The canvas's own size is the engines'
+ * concern, followed by their own observers, so it is never held back here.
+ * Returns what stops it.
  */
 export function followLayout(host: Element, measure: () => void): () => void {
   let frame = 0
+  let timer = 0
+  let last = -Infinity
+  let inView = true
+  let missed = false
+  const run = () => {
+    frame = 0
+    last = performance.now()
+    measure()
+  }
   const soon = () => {
-    if (!frame) frame = requestAnimationFrame(() => {
-      frame = 0
-      measure()
-    })
+    if (!inView) {
+      missed = true
+      return
+    }
+    if (!frame) frame = requestAnimationFrame(run)
+  }
+  const later = () => {
+    if (!inView) {
+      missed = true
+      return
+    }
+    if (frame || timer) return
+    const wait = last + TEXT_SETTLE_MS - performance.now()
+    if (wait <= 0) return soon()
+    timer = window.setTimeout(() => {
+      timer = 0
+      soon()
+    }, wait)
   }
   const sized = new ResizeObserver(soon)
   sized.observe(host)
-  const changed = new MutationObserver(soon)
+  const changed = new MutationObserver(later)
   changed.observe(host, { childList: true, subtree: true, characterData: true })
+  const seen =
+    typeof IntersectionObserver === "undefined"
+      ? null
+      : new IntersectionObserver((entries) => {
+          const entry = entries[entries.length - 1]
+          if (!entry) return
+          inView = entry.isIntersecting
+          if (!inView) return
+          if (missed) {
+            missed = false
+            soon()
+          }
+        })
+  seen?.observe(host)
   // Capture: a scroll event does not bubble, but an ancestor still sees it on the way down.
   host.addEventListener("scroll", soon, { capture: true, passive: true })
   document.fonts?.addEventListener("loadingdone", soon)
   return () => {
     sized.disconnect()
     changed.disconnect()
+    seen?.disconnect()
     host.removeEventListener("scroll", soon, { capture: true })
     document.fonts?.removeEventListener("loadingdone", soon)
     if (frame) cancelAnimationFrame(frame)
+    if (timer) clearTimeout(timer)
   }
 }
 
