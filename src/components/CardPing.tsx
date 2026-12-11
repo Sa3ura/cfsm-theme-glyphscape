@@ -1009,8 +1009,11 @@ function useLegsFit(legs: string) {
     }
     const badge = badgeRef.current
     if (badge) {
-      const text = badge.lastElementChild as HTMLElement | null
-      widths.current.of[level] = badge.offsetWidth + (text ? text.scrollWidth - text.clientWidth : 0)
+      // Its drawn width and what each truncated part hides: one name in a single
+      // badge, a name in each half of a split one.
+      let hidden = 0
+      for (const text of badge.querySelectorAll<HTMLElement>(".truncate")) hidden += text.scrollWidth - text.clientWidth
+      widths.current.of[level] = badge.offsetWidth + hidden
     }
     const gap = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0
     let room = label.clientWidth
@@ -1200,13 +1203,14 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
         role={clickable ? "button" : undefined}
         tabIndex={clickable ? 0 : undefined}
         aria-label={clickable ? t("查看网络延迟图表") : undefined}
+        aria-keyshortcuts={clickable ? "Control+Enter Meta+Enter Shift+Enter" : undefined}
         onClick={clickable ? (e) => { e.stopPropagation(); if (!openInNewTab(e, node.id, "latency")) onOpen(node.id, "latency") } : undefined}
         onAuxClick={clickable ? (e) => { e.stopPropagation(); openInNewTab(e, node.id, "latency") } : undefined}
         onKeyDown={clickable ? (e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault()
             e.stopPropagation()
-            onOpen(node.id, "latency")
+            if (!openInNewTab(e, node.id, "latency")) onOpen(node.id, "latency")
           }
         } : undefined}
         className={cn(
@@ -1266,6 +1270,7 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
       aria-label={clickable ? t("查看网络延迟图表") : undefined}
+      aria-keyshortcuts={clickable ? "Control+Enter Meta+Enter Shift+Enter" : undefined}
       data-tip={cellTip}
       onClick={clickable ? (e) => { e.stopPropagation(); if (!openInNewTab(e, node.id, "latency")) onOpen(node.id, "latency") } : undefined}
       onAuxClick={clickable ? (e) => { e.stopPropagation(); openInNewTab(e, node.id, "latency") } : undefined}
@@ -1273,7 +1278,7 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault()
           e.stopPropagation()
-          onOpen(node.id, "latency")
+          if (!openInNewTab(e, node.id, "latency")) onOpen(node.id, "latency")
         }
       } : undefined}
       className={cn(

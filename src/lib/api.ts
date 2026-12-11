@@ -261,16 +261,19 @@ export function useCfsmNodes({
 
   // Online status is worked out as servers are mapped, and mapping waits for a
   // push: with every agent silent none comes, and the page would read all online
-  // forever. Called each second while the sockets are open, it maps again only
-  // once some node has crossed the threshold; the speed sample that logs drops
-  // the lapsed nodes, so the live figures stop counting them.
-  const ageServers = useCallback(() => {
+  // forever. Called each second while a socket is open, it maps again only once
+  // some node an open socket speaks for (`live`) has crossed the threshold; the
+  // speed sample that logs drops the lapsed nodes, so the live figures stop
+  // counting them. A node no open socket covers (its site's socket down, or not
+  // the one a node page subscribes to) does not set it off, as its silence is the
+  // page's; and one site's socket being down no longer holds back the others.
+  const ageServers = useCallback((live: (baseUrl: string, serverId: string) => boolean) => {
     const list = serversRef.current
     const held = previousNodesRef.current
     if (!list.length || !held.size) return
     const lapsed = list.some((s) => {
       const node = held.get(s._uid || s.id)
-      return node !== undefined && node.online !== isServerOnline(s)
+      return node !== undefined && node.online !== isServerOnline(s) && live(s._apiBase || '', s.id)
     })
     if (lapsed) commitServers(list)
   }, [commitServers])
@@ -336,7 +339,7 @@ export function useCfsmNodes({
           void latest.current.loadSnapshot()
         },
         onStatusChange: setWsDown,
-        onLiveTick: () => latest.current.ageServers(),
+        onLiveTick: (live) => latest.current.ageServers(live),
         onReconnected: () => {
           void latest.current.loadSnapshot()
         }

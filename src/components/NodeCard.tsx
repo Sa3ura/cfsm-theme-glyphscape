@@ -265,7 +265,8 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
       )}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(node.id))}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openInNewTab(e, node.id) || onOpen(node.id))}
+      aria-keyshortcuts="Control+Enter Meta+Enter Shift+Enter"
     >
       <CardHead
         node={node}

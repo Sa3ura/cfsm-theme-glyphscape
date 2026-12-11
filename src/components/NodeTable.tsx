@@ -86,7 +86,8 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
       onClick={(e) => openInNewTab(e, n.id) || onOpen(n.id)}
       onAuxClick={(e) => openInNewTab(e, n.id)}
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(n.id))}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openInNewTab(e, n.id) || onOpen(n.id))}
+      aria-keyshortcuts="Control+Enter Meta+Enter Shift+Enter"
       className={cn(
         columns,
         "cursor-pointer border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset",

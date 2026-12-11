@@ -70,12 +70,14 @@ export const RouteBadge = memo(function RouteBadge({
   const tip = side ? sideTip(route, side) : [sideTip(route, "go"), sideTip(route, "back")].filter(Boolean).join("\n")
   if (split && !form && route.back) {
     // Each half pads itself, so a compact one keeps to the tightest padding to stay near
-    // the width a single badge would take.
-    const seg = cn("inline-flex items-center border py-0.5", compact ? "px-1" : "px-1.5")
+    // the width a single badge would take. Capped at its container, as a single badge
+    // is, with each leg's name cut short rather than running out of a narrow column
+    // (a route is whatever the admin typed); the tooltip still names it whole.
+    const seg = cn("inline-flex min-w-0 items-center border py-0.5", compact ? "px-1" : "px-1.5")
     const leg = (mark: string, value: string) => (
       <>
-        <span className="mr-[0.25em] text-[0.85em] opacity-60">{mark}</span>
-        <span className="font-medium">{short || shortLegs ? shortRouteLabel(value) : value}</span>
+        <span className="mr-[0.25em] shrink-0 text-[0.85em] opacity-60">{mark}</span>
+        <span className="truncate font-medium">{short || shortLegs ? shortRouteLabel(value) : value}</span>
       </>
     )
     return (
@@ -83,12 +85,12 @@ export const RouteBadge = memo(function RouteBadge({
         ref={ref}
         data-tip={tip}
         className={cn(
-          "inline-flex shrink-0 items-stretch font-normal leading-none whitespace-nowrap",
+          "inline-flex min-w-0 max-w-full items-stretch font-normal leading-none whitespace-nowrap",
           compact ? "text-[10px]" : "text-[11px]",
           className,
         )}
       >
-        {showCarrier && <span className={cn(seg, "rounded-l-[4px] border-r-0", TIER_STYLES.default)}>{route.label}</span>}
+        {showCarrier && <span className={cn(seg, "shrink-0 rounded-l-[4px] border-r-0", TIER_STYLES.default)}>{route.label}</span>}
         <span className={cn(seg, !showCarrier && "rounded-l-[4px]", TIER_STYLES[getRouteTier(route.go)])}>{leg(t("去"), route.go)}</span>
         <span className={cn(seg, "rounded-r-[4px] border-l-0", TIER_STYLES[getRouteTier(route.back)])}>{leg(t("回"), route.back)}</span>
       </span>

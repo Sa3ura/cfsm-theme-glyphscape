@@ -6,7 +6,9 @@ import { buildHashUrl, wantsNewTab } from "@/lib/route"
  * the browser's own menu can open it in a new tab or copy its address. A plain
  * click is left to the card around it (which opens the page with its scroll and
  * focus handling); a new-tab click is the browser's alone. Out of the tab order,
- * as the card itself takes the focus. A truncated name keeps its tip on the
+ * as the card itself takes the focus (and, a button's content, hidden from screen
+ * readers): from the keyboard, Ctrl/⌘/Shift+Enter on the card opens the new tab
+ * (`wantsNewTab`). A truncated name keeps its tip on the
  * element that truncates it (tips look up to the nearest `data-tip`).
  */
 export function NodeLink({ id, className, children }: {

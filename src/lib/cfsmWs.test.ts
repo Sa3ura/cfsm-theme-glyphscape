@@ -71,7 +71,7 @@ describe('CfsmWsManager liveness', () => {
     expect(status.at(-1)).toBe(false)
   })
 
-  it('ticks only while every socket is open', () => {
+  it('ticks only while a socket is open', () => {
     const { m, ticks } = manager()
     m.start([target])
     vi.advanceTimersByTime(3000)
@@ -147,6 +147,86 @@ describe('CfsmWsManager liveness', () => {
     vi.advanceTimersByTime(1000)
     latest().open()
     expect(reconnected).not.toHaveBeenCalled()
+    m.stop()
+  })
+
+  it('pings only a quiet socket, with the frame the hub answers by itself', () => {
+    const { m } = manager()
+    m.start([target])
+    const ws = latest()
+    ws.open()
+    // A push every 10 s: never quiet long enough for a ping.
+    for (let i = 0; i < 6; i++) {
+      vi.advanceTimersByTime(10_000)
+      ws.onmessage?.({ data: JSON.stringify({ type: 'batchUpdate', updates: [] }) })
+    }
+    expect(ws.sent.filter((d) => d.includes('ping'))).toEqual([])
+    vi.advanceTimersByTime(30_000)
+    expect(ws.sent.filter((d) => d.includes('ping'))).toEqual(['{"type":"ping"}'])
+    m.stop()
+  })
+
+  it('takes a socket silent through two pings for dead, and retries', () => {
+    const { m, status } = manager()
+    m.start([target])
+    const ws = latest()
+    ws.open()
+    vi.advanceTimersByTime(74_000)
+    expect(status.at(-1)).toBe(false)
+    expect(latest()).toBe(ws)
+    vi.advanceTimersByTime(1_000)
+    // Still OPEN as far as the browser knows, but replaced and reported down.
+    expect(status.at(-1)).toBe(true)
+    vi.advanceTimersByTime(1_000)
+    expect(latest()).not.toBe(ws)
+    m.stop()
+  })
+
+  it('reloads the snapshot when the replaced socket reopens, counting the gap from its silence', () => {
+    const { m, reconnected } = manager()
+    m.start([target])
+    latest().open()
+    vi.advanceTimersByTime(76_000)
+    vi.advanceTimersByTime(1_000)
+    latest().open()
+    expect(reconnected).toHaveBeenCalledTimes(1)
+    m.stop()
+  })
+
+  it('keeps a quiet socket that answers its ping', () => {
+    const { m, status } = manager()
+    m.start([target])
+    const ws = latest()
+    ws.open()
+    vi.advanceTimersByTime(31_000)
+    ws.onmessage?.({ data: JSON.stringify({ type: 'pong' }) })
+    vi.advanceTimersByTime(60_000)
+    expect(status.at(-1)).toBe(false)
+    expect(latest()).toBe(ws)
+    m.stop()
+  })
+
+  it('ticks for the sites whose socket is open, while another is down', () => {
+    const { m, ticks } = manager()
+    m.start([target, { baseUrl: 'https://b.example', scope: 'all', ids: ['b'] }])
+    const [a, b] = FakeSocket.all
+    a.open()
+    b.drop()
+    vi.advanceTimersByTime(1000)
+    const live = ticks.mock.calls.at(-1)![0] as (base: string, id: string) => boolean
+    expect(live('', 'a')).toBe(true)
+    expect(live('https://b.example', 'b')).toBe(false)
+    m.stop()
+  })
+
+  it('on a node page, ticks only for the node it subscribes to', () => {
+    const { m, ticks } = manager()
+    m.start([{ baseUrl: '', scope: 'single', ids: ['a'], serverId: 'a' }])
+    latest().open()
+    vi.advanceTimersByTime(1000)
+    const live = ticks.mock.calls.at(-1)![0] as (base: string, id: string) => boolean
+    expect(live('', 'a')).toBe(true)
+    expect(live('', 'b')).toBe(false)
     m.stop()
   })
 

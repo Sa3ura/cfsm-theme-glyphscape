@@ -196,12 +196,13 @@ export interface WsManagerCallbacks {
    */
   onStatusChange?: (down: boolean) => void
   /**
-   * Each throttle tick while every socket is open, so the caller can age nodes
+   * Each throttle tick while some socket is open, so the caller can age nodes
    * that went quiet: online status is otherwise worked out only when a push
-   * arrives, and with every agent silent none does. Never while a socket is down,
-   * where the silence is the page's, not the nodes'.
+   * arrives, and with every agent silent none does. `live` says which servers an
+   * open socket speaks for (its base, and on a node page its one server); the rest
+   * are not aged, as their silence is the page's, not the nodes'.
    */
-  onLiveTick?: () => void
+  onLiveTick?: (live: (baseUrl: string, serverId: string) => boolean) => void
   /** A socket came back after dropping: what changed in the gap was not pushed. */
   onReconnected?: () => void
 }
@@ -214,6 +215,19 @@ const SLOW_RETRY_MS = 5 * 60_000
 const RENDER_THROTTLE_MS = 1000
 /** A socket down this long reloads the snapshot when it reopens. */
 const RELOAD_AFTER_GAP_MS = 10_000
+/**
+ * A socket silent this long is asked for a pong. A dead connection (a phone that
+ * changed networks, a laptop that slept) can stay OPEN for minutes with nothing
+ * coming through, and the hub sends no heartbeat of its own; it answers
+ * `{"type":"ping"}` itself without waking its Durable Object
+ * (`setWebSocketAutoResponse`). A fleet reporting every minute pushes more often
+ * than this, so a ping goes out only on a quiet socket.
+ */
+const PING_AFTER_MS = 30_000
+/** A socket silent this long, two pings unanswered, is taken for dead and replaced. */
+const DEAD_AFTER_MS = 75_000
+/** Exactly the string the hub's auto-response matches. */
+const PING_FRAME = JSON.stringify({ type: 'ping' })
 const WS_CONNECTING = 0
 const WS_OPEN = 1
 
@@ -234,6 +248,10 @@ export class CfsmWsManager {
   /** When each base's socket last closed unexpectedly, until it opens again. */
   private closedAt = new Map<string, number>()
   private reportedDown = false
+  /** When each base's open socket last brought a message, or opened. */
+  private heardAt = new Map<string, number>()
+  /** When each base's socket was last pinged. */
+  private pingedAt = new Map<string, number>()
 
   constructor(callbacks: WsManagerCallbacks) {
     this.callbacks = callbacks
@@ -308,9 +326,57 @@ export class CfsmWsManager {
     return this.targets.filter((t) => !(t.scope === 'all' && t.ids.length === 0))
   }
 
+  private isOpen(target: WsConnectionTarget) {
+    return this.sockets.get(target.baseUrl)?.readyState === WS_OPEN
+  }
+
   private allOpen() {
     const wanted = this.wantedTargets()
-    return wanted.length > 0 && wanted.every((t) => this.sockets.get(t.baseUrl)?.readyState === WS_OPEN)
+    return wanted.length > 0 && wanted.every((t) => this.isOpen(t))
+  }
+
+  /**
+   * Pings a quiet socket, and replaces one quiet past `DEAD_AFTER_MS` as if it had
+   * closed: the browser would otherwise keep it, and the page its frozen figures,
+   * until the connection timed out minutes later.
+   */
+  private checkAlive(now: number) {
+    for (const target of this.wantedTargets()) {
+      const ws = this.sockets.get(target.baseUrl)
+      if (!ws || ws.readyState !== WS_OPEN) continue
+      const heard = this.heardAt.get(target.baseUrl) ?? now
+      const silent = now - heard
+      if (silent >= DEAD_AFTER_MS) {
+        // Down since it went quiet, not since now: after a long silence (a laptop
+        // that slept) the reopened socket then reloads the snapshot for the gap.
+        if (!this.closedAt.has(target.baseUrl)) this.closedAt.set(target.baseUrl, heard)
+        ws.onopen = null
+        ws.onmessage = null
+        ws.onclose = null
+        ws.onerror = null
+        try {
+          ws.close()
+        } catch {
+          // ignore
+        }
+        this.lost(target, ws, 4000)
+      } else if (silent >= PING_AFTER_MS && now - (this.pingedAt.get(target.baseUrl) ?? 0) >= PING_AFTER_MS) {
+        this.pingedAt.set(target.baseUrl, now)
+        try {
+          ws.send(PING_FRAME)
+        } catch {
+          // a failing send means the socket is closing: its close handles it
+        }
+      }
+    }
+  }
+
+  /** Which servers an open socket speaks for: see `onLiveTick`. */
+  private liveFilter(): ((baseUrl: string, serverId: string) => boolean) | null {
+    const open = this.wantedTargets().filter((t) => this.isOpen(t))
+    if (!open.length) return null
+    return (baseUrl, serverId) =>
+      open.some((t) => t.baseUrl === baseUrl && (t.scope === 'all' || t.serverId === serverId))
   }
 
   private emitStatus() {
@@ -337,6 +403,8 @@ export class CfsmWsManager {
       }
     }
     this.sockets.clear()
+    this.heardAt.clear()
+    this.pingedAt.clear()
     this.emitStatus()
   }
 
@@ -350,7 +418,10 @@ export class CfsmWsManager {
         serverMap.clear()
         this.callbacks.onBatchFlush(baseUrl, snapshot)
       }
-      if (!this.idle() && this.allOpen()) this.callbacks.onLiveTick?.()
+      if (this.idle()) return
+      this.checkAlive(Date.now())
+      const live = this.liveFilter()
+      if (live) this.callbacks.onLiveTick?.(live)
     }, RENDER_THROTTLE_MS)
   }
 
@@ -437,6 +508,7 @@ export class CfsmWsManager {
 
     ws.onopen = () => {
       this.attempts.set(target.baseUrl, 0)
+      this.heardAt.set(target.baseUrl, Date.now())
       const closedAt = this.closedAt.get(target.baseUrl)
       this.closedAt.delete(target.baseUrl)
       this.emitStatus()
@@ -452,6 +524,8 @@ export class CfsmWsManager {
     }
 
     ws.onmessage = (ev) => {
+      // Any frame, a pong included, says the connection is alive.
+      if (this.sockets.get(target.baseUrl) === ws) this.heardAt.set(target.baseUrl, Date.now())
       try {
         const msg = JSON.parse(String(ev.data)) as WsMessage
         if (msg.type === 'ping') {
@@ -480,32 +554,37 @@ export class CfsmWsManager {
       }
     }
 
-    ws.onclose = (ev) => {
-      // A socket already replaced (it was closing when a retry opened another)
-      // speaks for nothing: its close must not count an attempt or arm a second timer.
-      if (this.sockets.get(target.baseUrl) !== ws) return
-      this.sockets.delete(target.baseUrl)
-      this.emitStatus()
-      if (this.idle()) return
-      if (!this.closedAt.has(target.baseUrl)) this.closedAt.set(target.baseUrl, Date.now())
-      // Refused by policy (auth): retrying alone would only be refused again.
-      if (ev.code === 1008) return
-
-      const attempt = (this.attempts.get(target.baseUrl) || 0) + 1
-      this.attempts.set(target.baseUrl, attempt)
-      const delay =
-        attempt > MAX_RECONNECT_ATTEMPTS
-          ? SLOW_RETRY_MS
-          : Math.min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS * Math.pow(2, attempt - 1))
-      const timer = window.setTimeout(() => {
-        this.reconnectTimers.delete(target.baseUrl)
-        this.connectTarget(target)
-      }, delay)
-      this.reconnectTimers.set(target.baseUrl, timer)
-    }
+    ws.onclose = (ev) => this.lost(target, ws, ev.code)
 
     ws.onerror = () => {
       // onclose handles reconnect
     }
+  }
+
+  /** `ws`, the socket for `target`, closed (or was taken for dead): mark it down and retry. */
+  private lost(target: WsConnectionTarget, ws: WebSocket, code: number) {
+    // A socket already replaced (it was closing when a retry opened another)
+    // speaks for nothing: its close must not count an attempt or arm a second timer.
+    if (this.sockets.get(target.baseUrl) !== ws) return
+    this.sockets.delete(target.baseUrl)
+    this.heardAt.delete(target.baseUrl)
+    this.pingedAt.delete(target.baseUrl)
+    this.emitStatus()
+    if (this.idle()) return
+    if (!this.closedAt.has(target.baseUrl)) this.closedAt.set(target.baseUrl, Date.now())
+    // Refused by policy (auth): retrying alone would only be refused again.
+    if (code === 1008) return
+
+    const attempt = (this.attempts.get(target.baseUrl) || 0) + 1
+    this.attempts.set(target.baseUrl, attempt)
+    const delay =
+      attempt > MAX_RECONNECT_ATTEMPTS
+        ? SLOW_RETRY_MS
+        : Math.min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS * Math.pow(2, attempt - 1))
+    const timer = window.setTimeout(() => {
+      this.reconnectTimers.delete(target.baseUrl)
+      this.connectTarget(target)
+    }, delay)
+    this.reconnectTimers.set(target.baseUrl, timer)
   }
 }

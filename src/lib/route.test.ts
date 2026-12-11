@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
-import type { MouseEvent } from "react"
+import type { KeyboardEvent, MouseEvent } from "react"
 import { buildHashUrl, wantsNewTab } from "./route"
 
 const click = (init: Partial<MouseEvent>) => ({ button: 0, ctrlKey: false, metaKey: false, shiftKey: false, ...init }) as MouseEvent
+const press = (init: Partial<KeyboardEvent>) => ({ key: "Enter", ctrlKey: false, metaKey: false, shiftKey: false, ...init }) as KeyboardEvent
 
 describe("node routes", () => {
   it("builds the detail hash, encoding multi-site ids", () => {
@@ -19,5 +20,13 @@ describe("node routes", () => {
     expect(wantsNewTab(click({ button: 1 }))).toBe(true)
     // macOS Ctrl-click: the context menu, not a new tab.
     expect(wantsNewTab(click({ button: 2, ctrlKey: true }))).toBe(false)
+  })
+
+  it("opens a new tab for Ctrl, Cmd or Shift with Enter, not plain Enter or Space", () => {
+    expect(wantsNewTab(press({}))).toBe(false)
+    expect(wantsNewTab(press({ ctrlKey: true }))).toBe(true)
+    expect(wantsNewTab(press({ metaKey: true }))).toBe(true)
+    expect(wantsNewTab(press({ shiftKey: true }))).toBe(true)
+    expect(wantsNewTab(press({ key: " ", ctrlKey: true }))).toBe(false)
   })
 })
