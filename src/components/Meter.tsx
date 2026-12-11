@@ -3,7 +3,7 @@ import { memo, type ReactNode } from "react"
 import { pct as formatPct } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-type Props = { label: ReactNode; pct: number | null; foot: ReactNode; empty?: ReactNode; warn?: number }
+type Props = { label: ReactNode; pct: number | null; foot: ReactNode; empty?: ReactNode; warn?: number; subfoot?: string; subfootTitle?: string }
 
 /** From here up a meter is drawn in the page's one colour: nearly full is the thing to notice. */
 const HOT = 90
@@ -16,7 +16,7 @@ const HOT = 90
  * Memoised on its plain props: of a card's four, only those whose figures
  * moved since the last push draw again.
  */
-export const Meter = memo(function Meter({ label, pct, foot, empty = "—", warn }: Props) {
+export const Meter = memo(function Meter({ label, pct, foot, empty = "—", warn, subfoot, subfootTitle }: Props) {
   // null means the metric has no ceiling to fill, so the bar stays empty rather
   // than reporting 0%. What replaces the percentage depends on the reason:
   // unknown for a node with no metrics, ∞ for a plan with no limit. The bar stops
@@ -46,6 +46,7 @@ export const Meter = memo(function Meter({ label, pct, foot, empty = "—", warn
         />
       </div>
       <div className="tnum mt-1.5 truncate text-xs text-muted-foreground">{foot}</div>
+      {subfoot && <div className="tnum mt-1 truncate text-[11px] text-muted-foreground" title={subfootTitle}>{subfoot}</div>}
     </div>
   )
 })
