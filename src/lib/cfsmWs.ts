@@ -189,13 +189,33 @@ export interface WsManagerCallbacks {
   onBatchFlush: (baseUrl: string, latestByServerId: Map<string, Partial<Server>>) => void
   onTimeoutReached: () => void
   onVisibilityRestored: () => Promise<void> | void
-  onStatusChange?: (connected: boolean) => void
+  /**
+   * `true` while a socket the page wants is not open: dropped, retrying or never
+   * connected. Not while the tab is hidden, stopped or paused by the session limit,
+   * where the sockets are closed on purpose.
+   */
+  onStatusChange?: (down: boolean) => void
+  /**
+   * Each throttle tick while every socket is open, so the caller can age nodes
+   * that went quiet: online status is otherwise worked out only when a push
+   * arrives, and with every agent silent none does. Never while a socket is down,
+   * where the silence is the page's, not the nodes'.
+   */
+  onLiveTick?: () => void
+  /** A socket came back after dropping: what changed in the gap was not pushed. */
+  onReconnected?: () => void
 }
 
 const INITIAL_BACKOFF_MS = 1000
 const MAX_BACKOFF_MS = 30000
+/** Fast attempts before falling back to `SLOW_RETRY_MS`; going back online retries at once. */
 const MAX_RECONNECT_ATTEMPTS = 10
+const SLOW_RETRY_MS = 5 * 60_000
 const RENDER_THROTTLE_MS = 1000
+/** A socket down this long reloads the snapshot when it reopens. */
+const RELOAD_AFTER_GAP_MS = 10_000
+const WS_CONNECTING = 0
+const WS_OPEN = 1
 
 export class CfsmWsManager {
   private targets: WsConnectionTarget[] = []
@@ -210,6 +230,10 @@ export class CfsmWsManager {
   private timedOutByUserLimit = false
   private callbacks: WsManagerCallbacks
   private visibilityListener: (() => void) | null = null
+  private onlineListener: (() => void) | null = null
+  /** When each base's socket last closed unexpectedly, until it opens again. */
+  private closedAt = new Map<string, number>()
+  private reportedDown = false
 
   constructor(callbacks: WsManagerCallbacks) {
     this.callbacks = callbacks
@@ -222,11 +246,11 @@ export class CfsmWsManager {
     this.stopped = false
     this.timedOutByUserLimit = false
 
-    this.bindVisibilityListener()
+    this.bindListeners()
     this.startFlushLoop()
     this.armSessionTimeout()
 
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    if (!this.idle()) {
       for (const target of this.targets) {
         this.connectTarget(target)
       }
@@ -238,20 +262,62 @@ export class CfsmWsManager {
     this.timedOutByUserLimit = false
     this.stopped = false
     this.attempts.clear()
+    this.closedAt.clear()
     this.armSessionTimeout()
     for (const target of this.targets) {
       this.connectTarget(target)
     }
   }
 
+  /** Retries every socket that is not open now, skipping any backoff wait. */
+  reconnectNow() {
+    if (this.idle()) return
+    this.attempts.clear()
+    for (const target of this.targets) {
+      const timer = this.reconnectTimers.get(target.baseUrl)
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        this.reconnectTimers.delete(target.baseUrl)
+      }
+      this.connectTarget(target)
+    }
+  }
+
   stop() {
     this.stopped = true
-    this.unbindVisibilityListener()
+    this.unbindListeners()
     this.closeAllSockets()
     this.clearFlushLoop()
     this.clearSessionTimeout()
     this.sampleBuffer.clear()
     this.attempts.clear()
+    this.closedAt.clear()
+  }
+
+  /** Sockets are closed on purpose: stopped, paused by the session limit, or the tab hidden. */
+  private idle() {
+    return (
+      this.stopped ||
+      this.timedOutByUserLimit ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    )
+  }
+
+  /** A homepage target with no servers never connects, so it is not waited on. */
+  private wantedTargets() {
+    return this.targets.filter((t) => !(t.scope === 'all' && t.ids.length === 0))
+  }
+
+  private allOpen() {
+    const wanted = this.wantedTargets()
+    return wanted.length > 0 && wanted.every((t) => this.sockets.get(t.baseUrl)?.readyState === WS_OPEN)
+  }
+
+  private emitStatus() {
+    const down = !this.idle() && this.wantedTargets().length > 0 && !this.allOpen()
+    if (down === this.reportedDown) return
+    this.reportedDown = down
+    this.callbacks.onStatusChange?.(down)
   }
 
   private closeAllSockets() {
@@ -271,20 +337,20 @@ export class CfsmWsManager {
       }
     }
     this.sockets.clear()
-    this.callbacks.onStatusChange?.(false)
+    this.emitStatus()
   }
 
   private startFlushLoop() {
     this.clearFlushLoop()
     if (typeof window === 'undefined') return
     this.flushTimer = window.setInterval(() => {
-      if (this.sampleBuffer.size === 0) return
       for (const [baseUrl, serverMap] of this.sampleBuffer.entries()) {
         if (serverMap.size === 0) continue
         const snapshot = new Map(serverMap)
         serverMap.clear()
         this.callbacks.onBatchFlush(baseUrl, snapshot)
       }
+      if (!this.idle() && this.allOpen()) this.callbacks.onLiveTick?.()
     }, RENDER_THROTTLE_MS)
   }
 
@@ -312,37 +378,51 @@ export class CfsmWsManager {
     }
   }
 
-  private bindVisibilityListener() {
-    this.unbindVisibilityListener()
-    if (typeof document === 'undefined') return
-    this.visibilityListener = () => {
-      if (this.stopped || this.timedOutByUserLimit) return
-      if (document.visibilityState === 'hidden') {
-        this.closeAllSockets()
-      } else if (document.visibilityState === 'visible') {
-        void Promise.resolve(this.callbacks.onVisibilityRestored()).finally(() => {
-          if (this.stopped || this.timedOutByUserLimit) return
-          this.attempts.clear()
-          for (const target of this.targets) {
-            this.connectTarget(target)
-          }
-        })
+  private bindListeners() {
+    this.unbindListeners()
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (this.stopped || this.timedOutByUserLimit) return
+        if (document.visibilityState === 'hidden') {
+          this.closeAllSockets()
+        } else if (document.visibilityState === 'visible') {
+          void Promise.resolve(this.callbacks.onVisibilityRestored()).finally(() => {
+            if (this.stopped || this.timedOutByUserLimit) return
+            // The snapshot just reloaded covers the time away.
+            this.closedAt.clear()
+            this.attempts.clear()
+            for (const target of this.targets) {
+              this.connectTarget(target)
+            }
+          })
+        }
       }
+      document.addEventListener('visibilitychange', this.visibilityListener)
     }
-    document.addEventListener('visibilitychange', this.visibilityListener)
+    if (typeof window !== 'undefined') {
+      // Back online after the fast attempts ran out: no need to wait out the slow retry.
+      this.onlineListener = () => this.reconnectNow()
+      window.addEventListener('online', this.onlineListener)
+    }
   }
 
-  private unbindVisibilityListener() {
+  private unbindListeners() {
     if (this.visibilityListener && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityListener)
     }
+    if (this.onlineListener && typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onlineListener)
+    }
     this.visibilityListener = null
+    this.onlineListener = null
   }
 
   private connectTarget(target: WsConnectionTarget) {
     if (this.stopped || this.timedOutByUserLimit) return
     if (target.scope === 'all' && target.ids.length === 0) return
     if (typeof WebSocket === 'undefined') return
+    const current = this.sockets.get(target.baseUrl)
+    if (current && (current.readyState === WS_CONNECTING || current.readyState === WS_OPEN)) return
 
     const subscribeParam = target.scope === 'single' ? target.serverId : 'all'
     const token = !isSameOrigin(target.baseUrl) ? getJwtToken() : ''
@@ -353,10 +433,18 @@ export class CfsmWsManager {
 
     const ws = new WebSocket(wsUrl)
     this.sockets.set(target.baseUrl, ws)
+    this.emitStatus()
 
     ws.onopen = () => {
       this.attempts.set(target.baseUrl, 0)
-      this.callbacks.onStatusChange?.(true)
+      const closedAt = this.closedAt.get(target.baseUrl)
+      this.closedAt.delete(target.baseUrl)
+      this.emitStatus()
+      // A blip loses little; after a longer gap the held servers are out of date
+      // (and their `last_updated` old enough to read offline until they next push).
+      if (closedAt !== undefined && Date.now() - closedAt >= RELOAD_AFTER_GAP_MS) {
+        this.callbacks.onReconnected?.()
+      }
       if (target.scope === 'all') {
         const ids = target.ids.slice(0, 500)
         ws.send(JSON.stringify({ type: 'subscribe', scope: 'all', ids }))
@@ -393,16 +481,22 @@ export class CfsmWsManager {
     }
 
     ws.onclose = (ev) => {
+      // A socket already replaced (it was closing when a retry opened another)
+      // speaks for nothing: its close must not count an attempt or arm a second timer.
+      if (this.sockets.get(target.baseUrl) !== ws) return
       this.sockets.delete(target.baseUrl)
-      this.callbacks.onStatusChange?.(this.sockets.size > 0)
-      if (this.stopped || this.timedOutByUserLimit) return
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      this.emitStatus()
+      if (this.idle()) return
+      if (!this.closedAt.has(target.baseUrl)) this.closedAt.set(target.baseUrl, Date.now())
+      // Refused by policy (auth): retrying alone would only be refused again.
       if (ev.code === 1008) return
 
       const attempt = (this.attempts.get(target.baseUrl) || 0) + 1
-      if (attempt > MAX_RECONNECT_ATTEMPTS) return
       this.attempts.set(target.baseUrl, attempt)
-      const delay = Math.min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS * Math.pow(2, attempt - 1))
+      const delay =
+        attempt > MAX_RECONNECT_ATTEMPTS
+          ? SLOW_RETRY_MS
+          : Math.min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS * Math.pow(2, attempt - 1))
       const timer = window.setTimeout(() => {
         this.reconnectTimers.delete(target.baseUrl)
         this.connectTarget(target)

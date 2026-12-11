@@ -305,6 +305,8 @@ const en: Record<string, string> = {
   "当前站点已关闭公开访问，请前往管理后台登录后查看。": "This site is not public. Log in to the admin panel to view it.",
   "前往登录": "Log in",
   "实时连接已暂停": "Live updates paused",
+  "实时连接已断开，数据可能已过时": "Live connection lost; figures may be out of date",
+  "立即重连": "Reconnect",
   "实时数据推流已达到站点设定的单次会话时长上限，已自动断开以节省连接资源。是否继续实时刷新？": "The live feed reached the session limit set for this site and was disconnected to save resources. Resume live updates?",
   "保持静态快照": "Keep snapshot",
   "恢复实时推送": "Resume live",

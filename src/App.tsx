@@ -1,6 +1,7 @@
 import { lazy, startTransition, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { PrivateAuthGate, TurnstileGate, WsTimeoutModal } from "@/components/AuthGates"
+import { LiveStatus } from "@/components/LiveStatus"
 import { maxProbeLines, PingConfig, usePingRanks } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
@@ -377,7 +378,7 @@ export default function App() {
   const canFetchServers = !configLoading && !configError && !!primaryConfig && !authRequired && !turnstileRequired
   const [open, detailTab, go, setDetailTab] = useNodeRoute()
 
-  const { nodes, error, resumeWs, reloadNow } = useCfsmNodes({
+  const { nodes, error, wsDown, resumeWs, retryWs, reloadNow } = useCfsmNodes({
     ready: canFetchServers,
     sites,
     primaryConfig,
@@ -556,6 +557,13 @@ export default function App() {
 
   const headRef = useRef<HTMLDivElement>(null)
 
+  const resumeLive = () => {
+    setWsTimedOut(false)
+    setWsPausedByTimeout(false)
+    void reloadNow()
+    resumeWs()
+  }
+
   if (configLoading) {
     return (
       <div className="relative isolate grid min-h-svh place-items-center p-6 text-sm text-muted-foreground">
@@ -585,16 +593,14 @@ export default function App() {
         <TipLayer />
         <WsTimeoutModal
           open={wsTimedOut}
-          onContinue={() => {
-            setWsTimedOut(false)
-            setWsPausedByTimeout(false)
-            void reloadNow()
-            resumeWs()
-          }}
+          onContinue={resumeLive}
           onStayStatic={() => {
             setWsTimedOut(false)
           }}
         />
+        {canFetchServers && (
+          <LiveStatus down={wsDown} paused={wsPausedByTimeout && !wsTimedOut} onRetry={retryWs} onResume={resumeLive} />
+        )}
 
         {open === null && canFetchServers && (
           <a

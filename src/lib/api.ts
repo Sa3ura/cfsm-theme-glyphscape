@@ -11,7 +11,7 @@ import type {
 import type { SiteConfigEntry } from './cfsmApi'
 import { fetchAllServers, fetchServerDetail } from './cfsmApi'
 import { CfsmWsManager, mergeServerMetrics, preserveLiveLatencyWindow } from './cfsmWs'
-import { serverToNode } from './cfsmAdapter'
+import { isServerOnline, serverToNode } from './cfsmAdapter'
 import { tk } from './i18n'
 import type { RouteEntry } from './routeType'
 import type { UnlockInfo } from './unlock'
@@ -233,7 +233,8 @@ export function useCfsmNodes({
   const [nodes, setNodes] = useState<Node[] | null>(null)
   /** A message key or the server's own text: render it through `t`. */
   const [error, setError] = useState<string | null>(null)
-  const [wsConnected, setWsConnected] = useState(false)
+  /** A live socket the page wants is down (dropped, retrying, refused): what is shown may be stale. */
+  const [wsDown, setWsDown] = useState(false)
 
   const serversRef = useRef<Server[]>([])
   const previousNodesRef = useRef<Map<string, Node>>(new Map())
@@ -257,6 +258,22 @@ export function useCfsmNodes({
     sample(reused, Date.now())
     setNodes(reused)
   }, [primaryConfig])
+
+  // Online status is worked out as servers are mapped, and mapping waits for a
+  // push: with every agent silent none comes, and the page would read all online
+  // forever. Called each second while the sockets are open, it maps again only
+  // once some node has crossed the threshold; the speed sample that logs drops
+  // the lapsed nodes, so the live figures stop counting them.
+  const ageServers = useCallback(() => {
+    const list = serversRef.current
+    const held = previousNodesRef.current
+    if (!list.length || !held.size) return
+    const lapsed = list.some((s) => {
+      const node = held.get(s._uid || s.id)
+      return node !== undefined && node.online !== isServerOnline(s)
+    })
+    if (lapsed) commitServers(list)
+  }, [commitServers])
 
   // Route labels are translated as servers are mapped (`extractServerRoutes`), and
   // mapping otherwise waits for the next WS push, which may never come with every
@@ -291,8 +308,8 @@ export function useCfsmNodes({
 
   // The manager is built once and keeps its callbacks, so they read the latest
   // versions from here rather than the ones in scope when it was built.
-  const latest = useRef({ commitServers, loadSnapshot, onWsTimeout })
-  latest.current = { commitServers, loadSnapshot, onWsTimeout }
+  const latest = useRef({ commitServers, loadSnapshot, onWsTimeout, ageServers })
+  latest.current = { commitServers, loadSnapshot, onWsTimeout, ageServers }
 
   const startWsForServers = useCallback((list: Server[], singleNodeId: string | null) => {
     if (!ready || wsPausedByTimeout) return
@@ -318,7 +335,11 @@ export function useCfsmNodes({
         onVisibilityRestored: () => {
           void latest.current.loadSnapshot()
         },
-        onStatusChange: (conn) => setWsConnected(conn)
+        onStatusChange: setWsDown,
+        onLiveTick: () => latest.current.ageServers(),
+        onReconnected: () => {
+          void latest.current.loadSnapshot()
+        }
       })
     }
 
@@ -418,10 +439,14 @@ export function useCfsmNodes({
     wsManagerRef.current?.resumeAfterTimeout()
   }, [])
 
+  const retryWs = useCallback(() => {
+    wsManagerRef.current?.reconnectNow()
+  }, [])
+
   const reloadNow = useCallback(async () => {
     const loaded = await loadSnapshot()
     if (loaded) startWsForServers(loaded, openNodeId)
   }, [loadSnapshot, startWsForServers, openNodeId])
 
-  return { nodes, error, wsConnected, resumeWs, reloadNow }
+  return { nodes, error, wsDown, resumeWs, retryWs, reloadNow }
 }
