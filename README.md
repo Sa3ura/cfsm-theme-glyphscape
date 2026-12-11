@@ -11,7 +11,7 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home-pond-light.png" alt="锦鲤池塘 · 浅色总览" /><br />
+      <img src="docs/screenshots/home-pond-light-overview.png" alt="锦鲤池塘 · 浅色总览" /><br />
       <sub><b>锦鲤池塘（浅色）</b> — 页首总览、点阵地球仪与节点网格</sub>
     </td>
     <td align="center" width="50%">

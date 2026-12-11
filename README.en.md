@@ -11,7 +11,7 @@ A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://gith
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home-pond-light.png" alt="Koi pond, light overview" /><br />
+      <img src="docs/screenshots/home-pond-light-overview.png" alt="Koi pond, light overview" /><br />
       <sub><b>Koi pond (light)</b>: header overview, dot-matrix globe and node grid</sub>
     </td>
     <td align="center" width="50%">
