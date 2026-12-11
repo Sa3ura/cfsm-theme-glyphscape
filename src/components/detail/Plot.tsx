@@ -208,8 +208,19 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
       : noSync,
     () => (sync ? sharedOf(sync).ts : null),
   )
+  // The rows on the plot: the series keep one before its left edge, so the line
+  // runs on to it, which the cursor and the keys pass over.
+  const [first, last] = useMemo(() => {
+    const [t0, t1] = time.domain
+    let a = 0
+    let b = rows.length - 1
+    while (a < b && rows[a].ts < t0) a++
+    while (b > a && rows[b].ts > t1) b--
+    return [a, b]
+  }, [rows, time])
+  const onPlot = (i: number) => Math.max(first, Math.min(last, i))
   const hovered = sync ? group : own
-  const active = hovered === null ? -1 : nearest(rows, hovered)
+  const active = hovered === null || !rows.length ? -1 : onPlot(nearest(rows, hovered))
   const row = active >= 0 ? rows[active] : null
 
   const point = useCallback(
@@ -233,7 +244,7 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
     if (x < g.left - 8 || x > g.right + 8) return null
     const [t0, t1] = time.domain
     const ts = t0 + ((x - g.left) / (g.right - g.left)) * (t1 - t0)
-    return nearest(rows, ts)
+    return onPlot(nearest(rows, ts))
   }
   // A finger's cursor stays until a tap anywhere else.
   const touched = useRef(false)
@@ -251,15 +262,15 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
 
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
     if (!rows.length) return
-    const now = active < 0 ? rows.length - 1 : active
+    const now = active < 0 ? last : active
     const go = (i: number) => {
       e.preventDefault()
-      point(Math.max(0, Math.min(rows.length - 1, i)))
+      point(onPlot(i))
     }
     if (e.key === "ArrowLeft") go(active < 0 ? now : now - 1)
     else if (e.key === "ArrowRight") go(active < 0 ? now : now + 1)
-    else if (e.key === "Home") go(0)
-    else if (e.key === "End") go(rows.length - 1)
+    else if (e.key === "Home") go(first)
+    else if (e.key === "End") go(last)
     else if (e.key === "Escape" && active >= 0) {
       e.preventDefault()
       point(null)

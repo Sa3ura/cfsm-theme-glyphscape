@@ -75,6 +75,24 @@ describe('addSample', () => {
     expect(list.map((s) => s.ts)).toEqual([30 * 60_000])
   })
 
+  it('drops a replayed report, held or a report behind', () => {
+    const m = 60_000
+    const list = [sample(10 * m), sample(11 * m), sample(12 * m)]
+    expect(addSample(list, sample(11 * m))).toBe(list)
+    expect(addSample(list, sample(10 * m))).toBe(list)
+    expect(addSample(list, sample(12 * m - 90_000))).toBe(list)
+  })
+
+  it('moves on from a clock set a few minutes back rather than standing still', () => {
+    const m = 60_000
+    // The agent ran five minutes fast, and NTP set it right.
+    let list = [sample(10 * m), sample(11 * m), sample(15 * m), sample(16 * m)]
+    list = addSample(list, sample(11.5 * m))
+    expect(list.map((s) => s.ts / m)).toEqual([10, 11, 11.5])
+    list = addSample(list, sample(12.5 * m))
+    expect(list.map((s) => s.ts / m)).toEqual([10, 11, 11.5, 12.5])
+  })
+
   it('ignores a node with nothing to draw', () => {
     const list = [sample(1)]
     expect(addSample(list, null)).toBe(list)
@@ -101,6 +119,23 @@ describe('withLive', () => {
     // A bucket's probes are its last sample's: the first bucket's had none.
     expect(out.ping.slice(3)).toEqual([{ task_id: 1, ts: 131, latency: null, loss: 100 }])
     expect(h.metrics).toHaveLength(3)
+    // The loss moves on with the points: three read none, the timeout lost all.
+    expect(out.loss).toEqual({ 1: 25 })
+  })
+
+  it('reads the loss of a probe the history never had, and of the rows kept', () => {
+    const rows = Array.from({ length: 70 }, (_, i) => i * 10)
+    const h = history(rows, 10, {
+      ping: rows.map((ts) => ({ task_id: 1, ts, latency: 40, loss: ts < 100 ? 100 : undefined })),
+      loss: { 1: 1000 / 70 },
+    })
+    const out = withLive(h, [sample(705_000, { probes: [
+      { id: 1, name: 'CT', latency: 40, loss: 0 },
+      { id: 2, name: 'CU', latency: null, loss: 100 },
+    ] })], TEN_MIN)
+    // The ten lossy rows before 100 s fell off the range.
+    expect(out.loss?.[1]).toBe(0)
+    expect(out.loss?.[2]).toBe(100)
   })
 
   it('cuts the range to the last hours and a step before', () => {

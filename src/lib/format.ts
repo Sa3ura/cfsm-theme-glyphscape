@@ -315,8 +315,9 @@ export function quarters(top: number): number[] {
 
 /**
  * `rows` with an empty row in each gap over twice their usual spacing (and over
- * `least`, see `Spacing`), where a chart breaks its line rather than drawing a straight one across a stretch with
- * no samples -- a day offline would read as a day of steady load. The usual
+ * `least`, see `Spacing`), where a chart breaks its line rather than drawing a
+ * straight one across a stretch with no samples -- a day offline would read as
+ * a day of steady load. The usual
  * spacing is the median gap rather than the hub's bucket: an agent reporting
  * every few minutes leaves a row only every few buckets.
  *
@@ -362,8 +363,11 @@ export type Reporting = { up: number; slices: { up: number; from: number; to: nu
 
 /**
  * How much of `window` the node behind rows at `times` (ms, in order) was
- * reporting: overall, from its first row to its last, and in each of `count`
- * slices of the window. Null below three rows, too few to know the spacing.
+ * reporting: overall, from its first row in the window to the window's end --
+ * past its last row for a node gone offline, whose window runs on to now -- and
+ * in each of `count` slices of the window. Not from the window's start: a
+ * node added within it would read as down before it existed. Null below three
+ * rows, too few to know the spacing.
  *
  * A stretch that is no gap by the rule `withGaps` breaks the line by is
  * reporting (see `Spacing`): an agent that reports every 60 to 120 seconds as
@@ -390,10 +394,12 @@ export function reporting(
   // The report before the first fell just outside what the hub was asked for,
   // up to a gap the rule allows before it, and the window ends at the last row,
   // itself up to a gap before the hub's now, so the window starts up to that
-  // much before what was asked. Up to four usual gaps before the first row is
-  // reporting, or the first slice reads partly down on every node: a real one
-  // started up to two before the first, and 160 s at a 61 s median.
-  add(times[0] - 4 * usual, times[0])
+  // much before what was asked: two usual gaps, or at the ranges up to an hour,
+  // where a gap up to `least` is no gap, up to four -- 160 s at a 61 s median --
+  // or the first slice reads partly down on every node. Past an hour the usual
+  // gap is a slice of the range, 12 minutes at a day, and four of them would
+  // paint the last of a real outage green.
+  add(times[0] - Math.min(4 * usual, Math.max(2 * usual, spacing.least ?? 0)), times[0])
   times.forEach((t, i) => {
     add(t - half, t + half)
     const next = times[i + 1]
@@ -410,7 +416,9 @@ export function reporting(
     const b = from + ((to - from) * (s + 1)) / count
     return { up: b > a ? covered(a, b) / (b - a) : 0, from: a, to: b }
   })
-  return { up: last > first ? Math.min(1, covered(first, last) / (last - first)) : 1, slices }
+  const start = Math.max(first, from)
+  const end = Math.max(last, to)
+  return { up: end > start ? Math.min(1, covered(start, end) / (end - start)) : 1, slices }
 }
 
 /**

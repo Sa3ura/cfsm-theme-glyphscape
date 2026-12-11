@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { reporting, withGaps } from './format'
 
 const s = (n: number) => n * 1000
+/** What the detail page passes: the hub's five minutes to offline. */
+const least = 5 * 60_000
 /** Times (ms) of rows `gaps` seconds apart, from `start` seconds. */
 const rowsAt = (gaps: number[], start = 0) => gaps.reduce((all, g) => [...all, all[all.length - 1] + s(g)], [s(start)])
 const every = (from: number, to: number, step: number) =>
@@ -39,7 +41,7 @@ describe('reporting', () => {
   })
 
   it('reads the window before the first row down, past four usual gaps', () => {
-    const out = reporting(every(600, 3000, 60), [0, s(3000)], 50)!
+    const out = reporting(every(600, 3000, 60), [0, s(3000)], 50, { least })!
     const ups = out.slices.map((x) => x.up)
     expect(ups.slice(0, 6).every((u) => u === 0)).toBe(true)
     expect(ups.slice(6).every((u) => u === 1)).toBe(true)
@@ -48,8 +50,17 @@ describe('reporting', () => {
 
   it('reads a first row 160 s into the window, at a 61 s median, as up', () => {
     const times = every(160, 3600, 61)
-    const out = reporting(times, [0, s(3600)], 44)!
+    const out = reporting(times, [0, s(3600)], 44, { least })!
     expect(out.slices[0].up).toBe(1)
+  })
+
+  it('allows only two usual gaps before the first row past an hour', () => {
+    // A day in 120 slices of 12 minutes; the node came back six hours in.
+    const out = reporting(every(6 * 3600, 86_400, 720), [0, s(86_400)], 120, { least, floor: s(720) })!
+    const ups = out.slices.map((x) => x.up)
+    // Two slices (24 minutes) before its first row read up, not four.
+    expect(ups.slice(0, 28).every((u) => u === 0)).toBe(true)
+    expect(ups.slice(28).every((u) => u === 1)).toBe(true)
   })
 
   it('reads the window after the last row of a node gone offline down', () => {
@@ -58,6 +69,15 @@ describe('reporting', () => {
     expect(ups.slice(0, 30).every((u) => u === 1)).toBe(true)
     expect(ups[30]).toBeCloseTo(0.5, 6)
     expect(ups.slice(31).every((u) => u === 0)).toBe(true)
+    // The percentage counts the half hour silent as the strip does.
+    expect(out.up).toBeCloseTo(1830 / 3600, 6)
+  })
+
+  it('reads a node added within the window from its first row, and no row before the window', () => {
+    // A row a minute before the window, as the live range keeps one.
+    const out = reporting(every(-60, 3600, 60), [0, s(3600)], 60)!
+    expect(out.up).toBe(1)
+    expect(reporting(every(1800, 3600, 60), [0, s(3600)], 60)!.up).toBe(1)
   })
 
   it('takes the usual gap to be at least the history spacing', () => {
@@ -73,7 +93,6 @@ describe('reporting', () => {
     // A real node: a median of a minute, and one report 139 s after the last.
     const times = rowsAt([60, 60, 60, 120, 60, 139, 61, 60, 60])
     const last = times[times.length - 1]
-    const least = 5 * 60_000
     expect(reporting(times, [0, last], 10)!.up).toBeLessThan(1)
     expect(reporting(times, [0, last], 10, { least })!.up).toBe(1)
     expect(withGaps(times.map((ts) => ({ ts })), { least })).toHaveLength(times.length)

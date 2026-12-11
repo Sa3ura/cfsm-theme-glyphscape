@@ -80,16 +80,28 @@ export function liveSample(node: Node): LiveSample | null {
 }
 
 /**
+ * How far behind the last sample a snapshot reload can hand one back: the hub
+ * stamps a node with its last report, which the live samples may have passed
+ * by a report or so (agents report every minute or two).
+ */
+const REPLAY_MS = 150_000
+
+/**
  * `samples` with `next` added. A sample at the time of the last replaces it (the
  * same push, re-read: a report's fields landing on its last sample, or the node
- * aged offline); an older one is dropped, as a snapshot reload hands back the
- * last report, which the live samples have passed. One far older starts over:
- * the agent's clock was set back, and every later sample would be dropped.
+ * aged offline). An older one at the time of one held, or less than
+ * `REPLAY_MS` behind the last, is a snapshot reload handing back a report the
+ * live samples have passed, and is dropped. One older still is the agent's
+ * clock set back: the samples after it were on the wrong clock and go, or every
+ * later sample would be dropped until the clock caught up again.
  */
 export function addSample(samples: LiveSample[], next: LiveSample | null): LiveSample[] {
   if (!next) return samples
   const last = samples[samples.length - 1]
-  if (last && next.ts < last.ts) return next.ts < last.ts - KEEP_MS ? [next] : samples
+  if (last && next.ts < last.ts) {
+    if (next.ts >= last.ts - REPLAY_MS || samples.some((s) => s.ts === next.ts)) return samples
+    return [...samples.filter((s) => s.ts < next.ts && s.ts >= next.ts - KEEP_MS), next]
+  }
   const kept = last && next.ts === last.ts ? samples.slice(0, -1) : samples
   const from = next.ts - KEEP_MS
   let i = 0
@@ -192,10 +204,22 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
   const end = metrics[metrics.length - 1].ts
   // A row before the range as well, so the lines run on to the plot's left edge.
   const from = end - hours * 3600 - step
+  const kept = [...history.ping.filter((p) => p.ts >= from), ...ping]
+  // Each probe's loss over the points drawn, as `mapHistoryToGlyphscape` takes it
+  // over the rows read: a point without one lost nothing.
+  const sums: Record<string, [number, number]> = {}
+  for (const p of kept) {
+    const sum = (sums[p.task_id] ??= [0, 0])
+    sum[0] += p.loss ?? 0
+    sum[1]++
+  }
+  const loss = { ...history.loss }
+  for (const [id, [total, n]] of Object.entries(sums)) loss[id] = total / n
   return {
     ...history,
     metrics: [...known.filter((r) => r.ts >= from), ...metrics],
-    ping: [...history.ping.filter((p) => p.ts >= from), ...ping],
+    ping: kept,
+    loss,
     probes,
     ...(joined ? { joined } : {}),
   }
