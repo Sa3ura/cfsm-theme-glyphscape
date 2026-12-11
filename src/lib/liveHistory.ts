@@ -3,15 +3,23 @@ import { getCfsmCarriers, isProbeHiddenValue, type MappedHistory } from './cfsmA
 import { normalizeTsMs } from './cfsmWs'
 
 /**
- * The one range the detail page's charts keep moving with the live push, as the
- * hub's own detail page does. Longer ranges are the hub's aggregates, which a
- * few minutes of live samples would not average the same way, so they stay as
- * they were read.
+ * The longest range the detail page's charts keep moving with the live push. Up
+ * to an hour the hub keeps up to 160 rows, each a report as it came in, so a
+ * point a report wide (a minute or so) lands among rows like it. Past an hour it
+ * keeps one row in each of `long_history_points` slices -- 3 minutes wide at 6
+ * hours, 84 at a week -- and a page would have to stay open that long for one
+ * new point, so those ranges stay as they were read.
  */
-export const LIVE_HOURS = 0.167
+export const LIVE_MAX_HOURS = 1
 
-/** Samples kept: the live range and a margin, for a history read a little while ago. */
-const KEEP_MS = 15 * 60_000
+/** Whether `hours` is a range the live push carries on. */
+export const isLiveRange = (hours: number) => hours <= LIVE_MAX_HOURS
+
+/**
+ * Samples kept: the longest live range and a margin, for a history read a while
+ * ago. About four thousand at one a second.
+ */
+const KEEP_MS = (LIVE_MAX_HOURS * 60 + 5) * 60_000
 
 export type LiveProbe = { id: number; name: string; latency: number | null; loss: number }
 
@@ -89,6 +97,20 @@ export function addSample(samples: LiveSample[], next: LiveSample | null): LiveS
   return [...kept.slice(i), next]
 }
 
+/**
+ * How stale the hub's answer for a range up to an hour can be: it caches one for
+ * a minute, or two at the hour (`getCacheDuration`), so its last row can be that
+ * much, and a report, older than the page.
+ */
+const HISTORY_CACHE_S = 120
+
+/**
+ * `MappedHistory` with, in `joined`, the last history row's time and the first
+ * live point's (seconds) where the hole between them is the hub's cache rather
+ * than the node going quiet: drawn on across, and counted as reporting.
+ */
+export type LiveHistory = MappedHistory & { joined?: [number, number] }
+
 type Metric = MappedHistory['metrics'][number]
 type Ping = MappedHistory['ping'][number]
 
@@ -104,8 +126,13 @@ type Ping = MappedHistory['ping'][number]
  * next begins. A node whose history has no swap or counts gets none here either,
  * so a panel does not appear a minute after the page opened. With no history at
  * all the samples start it. Returns `history` itself when there is nothing to add.
+ *
+ * The samples begin when the page opened, and the history may end a cache's age
+ * before that. A hole there no longer than the cache, which the page was not yet
+ * listening through, is `joined`; one it heard as silence, or a longer one --
+ * the node came back as the page opened -- stays a gap.
  */
-export function withLive(history: MappedHistory, samples: LiveSample[], hours: number): MappedHistory {
+export function withLive(history: MappedHistory, samples: LiveSample[], hours: number): LiveHistory {
   const step = history.step ?? 60
   const anchor = history.metrics.length ? history.metrics[history.metrics.length - 1].ts : undefined
   const fresh = anchor === undefined ? samples : samples.filter((s) => Math.floor(s.ts / 1000) > anchor)
@@ -152,6 +179,16 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
     }
   }
 
+  const first = metrics[0].ts
+  const joined: [number, number] | undefined =
+    anchor !== undefined &&
+    // The page heard nothing up to the last row: it was not yet listening.
+    fresh[0] === samples[0] &&
+    first - anchor > step &&
+    first - anchor <= HISTORY_CACHE_S + 2 * step
+      ? [anchor, first]
+      : undefined
+
   const end = metrics[metrics.length - 1].ts
   // A row before the range as well, so the lines run on to the plot's left edge.
   const from = end - hours * 3600 - step
@@ -160,5 +197,6 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
     metrics: [...known.filter((r) => r.ts >= from), ...metrics],
     ping: [...history.ping.filter((p) => p.ts >= from), ...ping],
     probes,
+    ...(joined ? { joined } : {}),
   }
 }

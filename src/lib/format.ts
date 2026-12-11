@@ -319,14 +319,17 @@ export function quarters(top: number): number[] {
  * no samples -- a day offline would read as a day of steady load. The usual
  * spacing is the median gap rather than the hub's bucket: an agent reporting
  * every few minutes leaves a row only every few buckets.
+ *
+ * The row at `joined`, if any, is drawn on from the one before it whatever the
+ * gap: there the gap is in what the page heard, not in the node's reports.
  */
-export function withGaps<T extends { ts: number }>(rows: T[]): (T | { ts: number })[] {
+export function withGaps<T extends { ts: number }>(rows: T[], joined?: number): (T | { ts: number })[] {
   const gaps = rows.slice(1).map((r, i) => r.ts - rows[i].ts).sort((a, b) => a - b)
   // The lower median: of two gaps, the shorter is the spacing and the longer
   // the one in question.
   const usual = gaps[(gaps.length - 1) >> 1]
   return rows.flatMap((r, i) =>
-    i > 0 && r.ts - rows[i - 1].ts > 2 * usual ? [{ ts: (r.ts + rows[i - 1].ts) / 2 }, r] : [r],
+    i > 0 && r.ts !== joined && r.ts - rows[i - 1].ts > 2 * usual ? [{ ts: (r.ts + rows[i - 1].ts) / 2 }, r] : [r],
   )
 }
 

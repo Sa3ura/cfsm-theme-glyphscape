@@ -11,7 +11,7 @@ import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
 import { getLang, t, tk } from "@/lib/i18n"
 import { mapHistoryToGlyphscape, type MappedHistory } from "@/lib/cfsmAdapter"
-import { addSample, LIVE_HOURS, liveSample, withLive, type LiveSample } from "@/lib/liveHistory"
+import { addSample, isLiveRange, liveSample, withLive, type LiveHistory, type LiveSample } from "@/lib/liveHistory"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { UnlockTable } from "@/components/UnlockBadges"
@@ -136,7 +136,7 @@ export function NodeDetail({
   const [, startDrawing] = useTransition()
   const narrow = useNarrow()
 
-  // Every push since the page opened, so the shortest range moves on with the
+  // Every push since the page opened, so the ranges up to an hour move on with the
   // live data rather than standing where it was read (see `withLive`). Taken in
   // render, as the node arrives, so each push draws in the commit that brings it.
   const [tail, setTail] = useState<{ node: Node | null; samples: LiveSample[] }>({ node: null, samples: [] })
@@ -151,7 +151,8 @@ export function NodeDetail({
   const failed = current?.failed ?? ""
   const history = current?.history ?? null
   const data = useMemo(
-    () => (history && !failed && shownHours === LIVE_HOURS ? withLive(history, tail.samples, shownHours) : history),
+    (): LiveHistory | null =>
+      history && !failed && isLiveRange(shownHours) ? withLive(history, tail.samples, shownHours) : history,
     [history, failed, shownHours, tail.samples],
   )
   const stale = !!current && (current.hours !== hours || current.attempt !== attempt)
@@ -306,8 +307,11 @@ export function NodeDetail({
     }))
   }, [data])
 
+  // Where the history meets the live points across the hub's cache (see `withLive`).
+  const joinedFrom = data?.joined?.[0]
+  const joinedAt = data?.joined?.[1]
   const { chartRows, solo } = useMemo(() => {
-    const rows = withGaps(metricRows) as Record<string, unknown>[]
+    const rows = withGaps(metricRows, joinedAt === undefined ? undefined : joinedAt * 1_000) as Record<string, unknown>[]
     const soloSet = new Set<string>()
     const has = (r: Record<string, unknown> | undefined, k: string) => r?.[k] !== undefined && r[k] !== null
     rows.forEach((r, i) => {
@@ -319,7 +323,7 @@ export function NodeDetail({
       }
     })
     return { chartRows: rows as { ts: number }[], solo: soloSet }
-  }, [metricRows])
+  }, [metricRows, joinedAt])
 
   const peak = useMemo(() => ({ cpu: null, net: null }), [])
 
@@ -365,6 +369,18 @@ export function NodeDetail({
     const slicesMax = narrow ? UPTIME_SLICES_NARROW : UPTIME_SLICES
     const count = Math.max(1, Math.min(slicesMax, rows.length))
     const presentSet = new Set(rows.map((r) => Math.round((r.ts - first) / step)))
+    // The buckets of a hole the hub's cache left count as reporting.
+    let filled = 0
+    if (joinedFrom !== undefined && joinedAt !== undefined) {
+      const lo = Math.round((joinedFrom - first) / step) + 1
+      const hi = Math.round((joinedAt - first) / step) - 1
+      for (let k = Math.max(0, lo); k <= hi; k++) {
+        if (!presentSet.has(k)) {
+          presentSet.add(k)
+          filled++
+        }
+      }
+    }
     const slices = Array.from({ length: count }, (_, s) => {
       const a = from + ((to - from) * s) / count
       const b = from + ((to - from) * (s + 1)) / count
@@ -372,8 +388,8 @@ export function NodeDetail({
       const hit = presentSet.has(midBucket)
       return { up: hit ? 1 : 0, from: a, to: b }
     })
-    return { up: Math.min(1, rows.length / buckets), slices }
-  }, [data, step, narrow, resourceWindow])
+    return { up: Math.min(1, (rows.length + filled) / buckets), slices }
+  }, [data, step, narrow, resourceWindow, joinedFrom, joinedAt])
 
   const shownProbes = useMemo(
     () => pingSeries.filter((s) => !hiddenProbes.includes(s.id)),

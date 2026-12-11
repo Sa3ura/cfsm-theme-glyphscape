@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { Node } from './api'
 import type { MappedHistory } from './cfsmAdapter'
-import { addSample, LIVE_HOURS, liveSample, withLive, type LiveSample } from './liveHistory'
+import { addSample, isLiveRange, liveSample, withLive, type LiveSample } from './liveHistory'
+
+const TEN_MIN = 0.167
 
 const MB = 1024 * 1024
 
@@ -56,19 +58,21 @@ describe('liveSample', () => {
 })
 
 describe('addSample', () => {
-  it('replaces a re-read push, drops an older one and keeps fifteen minutes', () => {
+  it('replaces a re-read push, drops an older one and keeps an hour and five minutes', () => {
     let list = addSample([], sample(1_000_000))
     list = addSample(list, sample(1_000_000, { cpu: 50 }))
     expect(list).toHaveLength(1)
     expect(list[0].cpu).toBe(50)
     expect(addSample(list, sample(999_000))).toBe(list)
-    list = addSample(list, sample(1_000_000 + 16 * 60_000))
-    expect(list.map((s) => s.ts)).toEqual([1_000_000 + 16 * 60_000])
+    list = addSample(list, sample(1_000_000 + 64 * 60_000))
+    expect(list).toHaveLength(2)
+    list = addSample(list, sample(1_000_000 + 66 * 60_000))
+    expect(list.map((s) => s.ts)).toEqual([1_000_000 + 64 * 60_000, 1_000_000 + 66 * 60_000])
   })
 
   it('starts over when the clock goes far back', () => {
-    const list = addSample([sample(100 * 60_000)], sample(60_000))
-    expect(list.map((s) => s.ts)).toEqual([60_000])
+    const list = addSample([sample(100 * 60_000)], sample(30 * 60_000))
+    expect(list.map((s) => s.ts)).toEqual([30 * 60_000])
   })
 
   it('ignores a node with nothing to draw', () => {
@@ -80,7 +84,7 @@ describe('addSample', () => {
 describe('withLive', () => {
   it('hands back the history itself when no sample is newer', () => {
     const h = history([100, 110, 120])
-    expect(withLive(h, [sample(120_000), sample(119_000)], LIVE_HOURS)).toBe(h)
+    expect(withLive(h, [sample(120_000), sample(119_000)], TEN_MIN)).toBe(h)
   })
 
   it('draws one point per step after the last row: means of rates, last of the rest', () => {
@@ -89,7 +93,7 @@ describe('withLive', () => {
       sample(122_000, { cpu: 10, net_rx: 100, mem_used: 5 }),
       sample(126_000, { cpu: 30, net_rx: 300, mem_used: 7 }),
       sample(131_000, { cpu: 50, mem_used: 9, probes: [{ id: 1, name: 'CT', latency: null, loss: 100 }] }),
-    ], LIVE_HOURS)
+    ], TEN_MIN)
     expect(out.metrics.slice(3).map((m) => [m.ts, m.cpu, m.net_rx, m.mem_used])).toEqual([
       [126, 20, 200, 7],
       [131, 50, 100, 9],
@@ -101,8 +105,8 @@ describe('withLive', () => {
 
   it('cuts the range to the last hours and a step before', () => {
     const rows = Array.from({ length: 121 }, (_, i) => i * 10)
-    const out = withLive(history(rows), [sample(1_205_000)], LIVE_HOURS)
-    const from = 1205 - LIVE_HOURS * 3600 - 10
+    const out = withLive(history(rows), [sample(1_205_000)], TEN_MIN)
+    const from = 1205 - TEN_MIN * 3600 - 10
     expect(out.metrics[0].ts).toBeGreaterThanOrEqual(from)
     expect(out.metrics[0].ts - 10).toBeLessThan(from)
     expect(out.ping[0].ts).toBe(out.metrics[0].ts)
@@ -115,7 +119,7 @@ describe('withLive', () => {
       probes: {},
       ping: [],
     })
-    const out = withLive(h, [sample(105_000, { probes: [{ id: 3, name: 'CM', latency: 0, loss: 0 }] })], LIVE_HOURS)
+    const out = withLive(h, [sample(105_000, { probes: [{ id: 3, name: 'CM', latency: 0, loss: 0 }] })], TEN_MIN)
     const last = out.metrics[out.metrics.length - 1]
     expect(last).not.toHaveProperty('swap_used')
     expect(last).not.toHaveProperty('tcp')
@@ -123,14 +127,43 @@ describe('withLive', () => {
     expect(out.ping).toEqual([{ task_id: 3, ts: 105, latency: 0, loss: undefined }])
   })
 
+  it('carries the hour range on and cuts it to the hour', () => {
+    const rows = Array.from({ length: 80 }, (_, i) => i * 75)
+    const last = rows[rows.length - 1]
+    const out = withLive(history(rows, 75), [sample((last + 40) * 1000), sample((last + 80) * 1000)], 1)
+    expect(out.metrics.slice(-2).map((m) => m.ts)).toEqual([last + 40, last + 80])
+    expect(out.metrics[0].ts).toBeGreaterThanOrEqual(last + 80 - 3600 - 75)
+  })
+
+  it('moves the ranges up to an hour, and leaves longer ones as read', () => {
+    expect([0.167, 0.5, 1].every(isLiveRange)).toBe(true)
+    expect([6, 12, 24, 48, 96, 168].some(isLiveRange)).toBe(false)
+  })
+
+  it('joins a hole the hub cache left before the page was listening', () => {
+    const h = history([0, 75, 150], 75)
+    // History cached 100 s before the page opened; the first sample is the page's first.
+    expect(withLive(h, [sample(250_000), sample(260_000)], 1).joined).toEqual([150, 260])
+    // A hole no longer than a step needs no joining.
+    expect(withLive(h, [sample(200_000)], 1).joined).toBeUndefined()
+  })
+
+  it('leaves a gap the page heard, or one longer than the cache', () => {
+    const h = history([0, 75, 150], 75)
+    // Listening since before the last row, then silence: the node went quiet.
+    expect(withLive(h, [sample(140_000), sample(400_000)], 1).joined).toBeUndefined()
+    // Ten minutes is no cache: the node came back as the page opened.
+    expect(withLive(h, [sample(750_000)], 1).joined).toBeUndefined()
+  })
+
   it('never puts two points at one second', () => {
-    const out = withLive(history([100], 10), [sample(110_000), sample(110_600), sample(120_000), sample(120_400)], LIVE_HOURS)
+    const out = withLive(history([100], 10), [sample(110_000), sample(110_600), sample(120_000), sample(120_400)], TEN_MIN)
     const ts = out.metrics.map((m) => m.ts)
     expect(ts).toEqual([100, 110, 120])
   })
 
   it('starts the chart from the samples when the history is empty', () => {
-    const out = withLive(history([], 60, { step: undefined }), [sample(1_000_000), sample(1_030_000), sample(1_061_000)], LIVE_HOURS)
+    const out = withLive(history([], 60, { step: undefined }), [sample(1_000_000), sample(1_030_000), sample(1_061_000)], TEN_MIN)
     expect(out.metrics.map((m) => m.ts)).toEqual([1000, 1030, 1061])
     expect(out.metrics[0]).toHaveProperty('tcp')
   })
