@@ -28,14 +28,14 @@ export const Meter = memo(function Meter({ label, pct, foot, empty = "—", warn
   const warned = !hot && warn !== undefined && pct !== null && pct >= warn
   return (
     <div className="@container/meter min-w-0">
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex h-4 items-center justify-between gap-2">
         {labelDetail ? (
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs text-muted-foreground">
-            <span className="shrink-0">{label}</span>
-            <span className="hidden @min-[112px]/meter:inline-flex">{labelDetail}</span>
+          <span className="flex min-w-0 items-center gap-x-1 text-xs leading-4 text-muted-foreground">
+            <span className="truncate">{label}</span>
+            <span className="hidden shrink-0 items-center @min-[112px]/meter:inline-flex">{labelDetail}</span>
           </span>
-        ) : <span className="truncate text-xs text-muted-foreground">{label}</span>}
-        <span className={cn("tnum shrink-0 text-xs font-medium", hot && "text-hot", warned && "text-warn")}>
+        ) : <span className="truncate text-xs leading-4 text-muted-foreground">{label}</span>}
+        <span className={cn("tnum shrink-0 text-xs font-medium leading-4", hot && "text-hot", warned && "text-warn")}>
           {pct === null ? empty : formatPct(pct < 10 ? pct.toFixed(1) : pct.toFixed(0))}
         </span>
       </div>
