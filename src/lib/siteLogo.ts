@@ -1,6 +1,7 @@
 import type { SiteConfig } from '@/types/cfsm'
+import { FALLBACK_ICON_ATTR } from '@/lib/sceneIcons'
 
-export const FALLBACK_ICON_ATTR = 'data-glyphscape-icon'
+export { FALLBACK_ICON_ATTR }
 
 const ICO_GENERIC_DATA_URL_RE = /^data:(?:application\/octet-stream)?;base64,(AAAB[\s\S]*)$/i
 

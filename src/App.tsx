@@ -33,18 +33,10 @@ import { preloadPond } from "@/lib/pond"
 import { preloadRealm } from "@/lib/realm"
 import { useRates } from "@/lib/rates"
 import { buildHashUrl, type DetailTab } from "@/lib/route"
+import { sceneIcon, sceneOff } from "@/lib/sceneIcons"
 import { resolveCustomSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
 import { cn } from "@/lib/utils"
 import type { SiteConfig } from "@/types/cfsm"
-
-const KOI_ICON =
-  'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="%23f5f4f1"/><path d="M6.5 16c4-6.5 12-8.2 18-3.8 1.5 1.2 2.7 2.5 3.5 3.8-.8 1.3-2 2.6-3.5 3.8-6 4.4-14 2.7-18-3.8Z" fill="%23c8623f"/><path d="M6.5 16 3 12M6.5 16 3 20" stroke="%23c8623f" stroke-width="2.2" stroke-linecap="round"/><circle cx="24" cy="15" r="1.3" fill="%23262523"/></svg>'
-
-const WRAITH_ICON =
-  'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="%23101114"/><path d="M7.5 14.5a8.5 8.5 0 0 1 17 0V27l-2.83-2.1-2.84 2.1-2.83-2.1-2.83 2.1-2.84-2.1L7.5 27Z" fill="%23e9ebf0"/><ellipse cx="12.8" cy="14" rx="1.9" ry="2.7" fill="%23101114"/><ellipse cx="19.2" cy="14" rx="1.9" ry="2.7" fill="%23101114"/><ellipse cx="16" cy="19.6" rx="1.3" ry="2" fill="%23101114"/></svg>'
-
-const DEFAULT_ICON =
-  'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="%238a8a8a"><rect x="2" y="9" width="3" height="5" rx="1"/><rect x="6.5" y="5" width="3" height="9" rx="1"/><rect x="11" y="2" width="3" height="12" rx="1"/></g></svg>'
 
 function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
   document.title = [nodeName, siteName || "CF Server Monitor"].filter(Boolean).join(" · ")
@@ -409,7 +401,7 @@ export default function App() {
     setPickedScene(choice)
   }
 
-  const activeScene: SceneChoice = !config.pond || !shown ? "off" : scene
+  const activeScene: SceneChoice = sceneOff(shown, configLoading, config.pond, siteScene) ? "off" : scene
   const listRef = useRef<HTMLElement>(null)
   const footRef = useRef<HTMLElement>(null)
   const listTop = useRef<{ scene: SceneChoice; top: number } | null>(null)
@@ -433,8 +425,7 @@ export default function App() {
     sceneSeen.current = true
   }, [activeScene])
 
-  const sceneIconHref =
-    activeScene === "wraith" ? WRAITH_ICON : activeScene === "off" ? DEFAULT_ICON : KOI_ICON
+  const sceneIconHref = sceneIcon(activeScene)
   const customLogoHref = resolveCustomSiteLogo(primaryConfig)
   const hasCustomLogo = Boolean(customLogoHref)
   const [logoFailed, setLogoFailed] = useState(false)

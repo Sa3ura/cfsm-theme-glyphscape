@@ -18,6 +18,15 @@ if (JSON.stringify(entries) !== JSON.stringify(expected)) {
 }
 console.log('✓ dist/ structure check passed:', entries)
 
+// The page declares the theme's icon (see vite.config.ts), read here the way the
+// hub reads it before swapping in an admin favicon: one whole tag, still marked.
+const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8')
+const iconTags = (indexHtml.match(/<link\b[^>]*>/gi) || []).filter((tag) => /\srel\s*=\s*["'](?:shortcut )?icon["']/i.test(tag))
+if (iconTags.length !== 1 || !/\sdata-glyphscape-icon="1"/.test(iconTags[0]) || !/\shref="data:image\/svg\+xml,/.test(iconTags[0])) {
+  throw new Error(`index.html must declare one marked theme icon, found: ${iconTags.join(' ') || 'none'}`)
+}
+console.log('✓ default icon check passed')
+
 // 2. Scan src/ to enforce endpoint whitelist and forbid REST polling
 const ALLOWED_ENDPOINTS = new Set([
   '/api/config',

@@ -1,14 +1,28 @@
 import path from 'node:path'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { FALLBACK_ICON_ATTR, KOI_ICON } from './src/lib/sceneIcons'
 
 const devProxyTarget = process.env.VITE_DEV_PROXY_TARGET || 'https://localhost:8787'
+
+/**
+ * Declares the theme's icon in the page itself. Without one, a browser asks
+ * /favicon.ico on its own before the app runs, and behind Cloudflare Access that
+ * can come back as the sign-in page's icon. The mark keeps it from being read as
+ * the admin's favicon, which the hub writes over it.
+ */
+const defaultIcon = (): Plugin => ({
+  name: 'glyphscape-default-icon',
+  transformIndexHtml: () => [
+    { tag: 'link', attrs: { rel: 'icon', href: KOI_ICON, [FALLBACK_ICON_ATTR]: '1' }, injectTo: 'head' },
+  ],
+})
 
 export default defineConfig({
   base: './',
   publicDir: false,
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), defaultIcon()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src')

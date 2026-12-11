@@ -5,6 +5,7 @@ import "@fontsource-variable/geist-mono/wght.css"
 
 import App from "./App.tsx"
 import "./index.css"
+import { FALLBACK_ICON_ATTR, sceneIcon, sceneOff } from "./lib/sceneIcons.ts"
 import { getInitialInjectedLogo } from "./lib/siteLogo.ts"
 
 getInitialInjectedLogo()
@@ -23,7 +24,13 @@ getInitialInjectedLogo()
     const pickedScene = localStorage.getItem("glyphscape:scene")
     const siteScene = localStorage.getItem("glyphscape:scene-site")
     const scene = pickedScene === "pond" || pickedScene === "wraith" ? pickedScene : siteScene
-    if (!pondOff && scene === "wraith") root.classList.add("wraith")
+    // As App reads it while the site's config is on its way.
+    const off = sceneOff(!pondOff, true, true, siteScene)
+    if (!off && scene === "wraith") root.classList.add("wraith")
+
+    // The page arrives with the koi icon; a remembered scene has its own from the start.
+    const icon = document.querySelector(`link[${FALLBACK_ICON_ATTR}="1"]`)
+    if (icon) icon.setAttribute("href", sceneIcon(off ? "off" : scene))
   } catch {
     // ignore restricted storage
   }
