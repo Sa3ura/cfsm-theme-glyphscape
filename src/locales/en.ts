@@ -52,6 +52,7 @@ const en: Record<string, string> = {
   "长期": "No expiry",
   "没有到期日": "No expiry date",
   "流量重置": "Traffic reset",
+  "{n}天": "{n}d",
   "{n} 天后重置": "Resets in {n} day||Resets in {n} days",
   "不重置": "No reset",
   "今天到期": "Expires today",
