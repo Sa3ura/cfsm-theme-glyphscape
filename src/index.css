@@ -50,6 +50,9 @@
   --chart-3: #a8841a;
   --chart-4: #6b8f5e;
   --chart-5: #8a74b0;
+  --chart-6: #3d8c87;
+  --chart-7: #b25a7e;
+  --chart-8: #7a7064;
   /* The globe. */
   --globe: #ece8e1;
   --globe-land: #3b3936;
@@ -86,6 +89,9 @@
   --chart-3: #e2bd6a;
   --chart-4: #9fc48e;
   --chart-5: #b7a5e0;
+  --chart-6: #7cc7c0;
+  --chart-7: #e091b2;
+  --chart-8: #b3a99c;
   --globe: #24221f;
   --globe-land: #e6ded4;
   --marker: #e8906f;
@@ -125,6 +131,9 @@
   --chart-3: #7a5d18;
   --chart-4: #2f6a4c;
   --chart-5: #55558f;
+  --chart-6: #2f7a7a;
+  --chart-7: #8a3f5a;
+  --chart-8: #5f5f6e;
   --globe: #cdd3d1;
   --globe-land: #1d2321;
   --marker: #2f5a92;
@@ -159,6 +168,9 @@
   --chart-3: #d8b26a;
   --chart-4: #7fc6a0;
   --chart-5: #a9a9e6;
+  --chart-6: #8fd0cc;
+  --chart-7: #e3a0bd;
+  --chart-8: #b8b8c8;
   --globe: #101312;
   --globe-land: #d8dfdc;
   --marker: #b8d0ff;
@@ -199,6 +211,9 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
 }
 
 @layer base {
@@ -350,11 +365,14 @@
 @property --chart-3 { syntax: "<color>"; inherits: true; initial-value: #a8841a; }
 @property --chart-4 { syntax: "<color>"; inherits: true; initial-value: #6b8f5e; }
 @property --chart-5 { syntax: "<color>"; inherits: true; initial-value: #8a74b0; }
+@property --chart-6 { syntax: "<color>"; inherits: true; initial-value: #3d8c87; }
+@property --chart-7 { syntax: "<color>"; inherits: true; initial-value: #b25a7e; }
+@property --chart-8 { syntax: "<color>"; inherits: true; initial-value: #7a7064; }
 @property --globe { syntax: "<color>"; inherits: true; initial-value: #ece8e1; }
 @property --globe-land { syntax: "<color>"; inherits: true; initial-value: #3b3936; }
 @property --marker { syntax: "<color>"; inherits: true; initial-value: #c8623f; }
 :root.palette-fade {
-  transition-property: --background, --foreground, --card, --card-foreground, --popover, --primary, --primary-foreground, --secondary, --secondary-foreground, --muted, --muted-foreground, --accent, --accent-foreground, --border, --ring, --hot, --destructive, --warn, --online, --offline, --ink, --rx, --tx, --chart-1, --chart-2, --chart-3, --chart-4, --chart-5, --globe, --globe-land, --marker;
+  transition-property: --background, --foreground, --card, --card-foreground, --popover, --primary, --primary-foreground, --secondary, --secondary-foreground, --muted, --muted-foreground, --accent, --accent-foreground, --border, --ring, --hot, --destructive, --warn, --online, --offline, --ink, --rx, --tx, --chart-1, --chart-2, --chart-3, --chart-4, --chart-5, --chart-6, --chart-7, --chart-8, --globe, --globe-land, --marker;
   transition-duration: 560ms;
   transition-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
 }

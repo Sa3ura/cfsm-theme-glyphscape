@@ -35,6 +35,9 @@ export const PALETTE = [
   { stroke: "var(--color-chart-3)", dash: "2 3" },
   { stroke: "var(--color-chart-4)", dash: "10 4 2 4" },
   { stroke: "var(--color-chart-5)", dash: "1 4" },
+  { stroke: "var(--color-chart-6)", dash: "8 3 2 3" },
+  { stroke: "var(--color-chart-7)", dash: "4 2" },
+  { stroke: "var(--color-chart-8)", dash: "12 3" },
 ]
 
 /** One width for every value axis on the page, so all plot areas start at the same x. */

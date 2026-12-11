@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { SlidersHorizontal } from "lucide-react"
+import { ALL_PROBES, AUTO_PROBES, availableProbes, probeTerms } from "@/components/CardPing"
+import type { Node as MonitorNode } from "@/lib/api"
 import type { Config } from "@/lib/config"
 import { LANG_LABELS, LANGS, t, tk, type Lang } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -92,6 +94,76 @@ function Segmented<T extends string>({
   )
 }
 
+const CHIP_CLS =
+  "relative cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] whitespace-nowrap transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+const CHIP_ON = "bg-card font-medium text-foreground shadow-xs"
+const CHIP_OFF = "text-muted-foreground hover:text-foreground"
+
+/**
+ * Which probes the cards draw: Auto (the first four, as before), All, or any of
+ * them picked one by one. Stored in `ping_probes` as keys in the backend's order,
+ * or `*` for all; a hand-written list of names still shows what it matches.
+ */
+function ProbePicker({
+  value,
+  probes,
+  layout,
+  onChange,
+}: {
+  value: string
+  probes: { key: string; name: string }[]
+  layout: Config["ping_layout"]
+  onChange: (value: string) => void
+}) {
+  const terms = probeTerms(value)
+  const all = terms.includes(ALL_PROBES)
+  const auto = terms.length === 0
+  const keys = probes.map((p) => p.key)
+  const named = new Set(
+    terms.flatMap((term) => probes.filter((p) => p.key === term.toLowerCase() || p.name === term).map((p) => p.key)),
+  )
+  const chosen = new Set(auto ? keys.slice(0, AUTO_PROBES) : all ? keys : keys.filter((k) => named.has(k)))
+
+  const toggle = (key: string) => {
+    const next = new Set(chosen)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    const list = keys.filter((k) => next.has(k))
+    // Nothing picked goes back to Auto rather than leaving the cards bare.
+    onChange(list.length ? list.join(",") : "")
+  }
+
+  const label = t("显示线路")
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-muted-foreground">{label}</span>
+      <div role="group" aria-label={label} className="flex flex-wrap gap-0.5 rounded-md bg-secondary p-0.5">
+        {([["", t("自动"), auto], [ALL_PROBES, t("全部"), all]] as const).map(([val, lbl, on]) => (
+          <button key={val || "auto"} type="button" aria-pressed={on} onClick={() => onChange(val)} className={cn(CHIP_CLS, on ? CHIP_ON : CHIP_OFF)}>
+            {lbl}
+          </button>
+        ))}
+        <span aria-hidden className="mx-0.5 my-1 w-px bg-border" />
+        {probes.map((p) => (
+          <button
+            key={p.key}
+            type="button"
+            role="checkbox"
+            aria-checked={chosen.has(p.key)}
+            onClick={() => toggle(p.key)}
+            className={cn(CHIP_CLS, chosen.has(p.key) ? (auto || all ? "bg-card/60 text-foreground" : CHIP_ON) : CHIP_OFF)}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+      {chosen.size > AUTO_PROBES && layout === "rows" && (
+        <p className="text-[11px] text-muted-foreground/80">{t("{n} 条线路会让卡片变高，双列更省空间", { n: chosen.size })}</p>
+      )}
+    </div>
+  )
+}
+
 /** One row of the panel, fading in a beat after the one above it. */
 function Item({ i, children }: { i: number; children: ReactNode }) {
   return (
@@ -114,6 +186,7 @@ type SwitchKey = { [K in keyof Config]: Config[K] extends boolean ? K : never }[
 
 export function SettingsMenu({
   config,
+  nodes,
   authorized,
   onUpdate,
   onSaveServer,
@@ -123,6 +196,8 @@ export function SettingsMenu({
   onLang,
 }: {
   config: Config
+  /** The nodes on the page, for the probes the line picker offers. */
+  nodes: readonly MonitorNode[]
   authorized: boolean
   onUpdate: (patch: Partial<Config>) => void
   onSaveServer: () => Promise<{ ok: boolean; message: string }>
@@ -168,6 +243,8 @@ export function SettingsMenu({
   }, [open, close])
 
   const sceneSetting: "pond" | "wraith" | "off" = !config.pond ? "off" : config.scene
+  // Worked out only while the panel shows; the nodes change every second.
+  const probes = phase === "closed" ? [] : availableProbes(nodes)
 
   const handleSave = async () => {
     setSaving(true)
@@ -285,6 +362,11 @@ export function SettingsMenu({
                 onChange={(val) => onUpdate({ ping_layout: val })}
               />
             </Item>
+            {probes.length > 0 && (
+              <Item i={row++}>
+                <ProbePicker value={config.ping_probes} probes={probes} layout={config.ping_layout} onChange={(val) => onUpdate({ ping_probes: val })} />
+              </Item>
+            )}
             <Item i={row++}>
               <Segmented
                 stack

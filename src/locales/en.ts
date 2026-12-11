@@ -275,6 +275,8 @@ const en: Record<string, string> = {
   "曲线": "Chart",
   "数值": "Values",
   "延迟排列": "Latency layout",
+  "显示线路": "Lines shown",
+  "{n} 条线路会让卡片变高，双列更省空间": "{n} lines make the cards taller; two columns take less room",
   "单列": "1 col",
   "双列": "2 col",
   "无三网卡片": "No latency",

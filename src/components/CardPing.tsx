@@ -121,29 +121,53 @@ function probeCandidates(node: Node) {
 const seededMatch = (key: string, name: string, term: string) =>
   (key === "ct" || key === "cu" || key === "cm") && carrierName(key, term) === name
 
+/** `ping_probes` for every probe a node reports, those added later included. */
+export const ALL_PROBES = "*"
+/** How many probes a card draws while the visitor has chosen none. */
+export const AUTO_PROBES = 4
+/** The most the table's latency column names; the rest show as "+N". */
+export const TABLE_PROBES = 4
+
+const PROBE_KEYS = new Set<string>(getCfsmCarriers().map((c) => c.key))
+
+/** The terms of a `ping_probes` value: probe keys from the settings panel, or names written by hand. */
+export function probeTerms(wanted: string): string[] {
+  return wanted
+    .split(/[,，\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 /**
- * The carriers a card draws, in order: the ones `wanted` names (a comma list of
- * names or keys), the first three when it names none of them, else up to four.
+ * The carriers a card draws, in order: every one for `*`, else the ones `wanted`
+ * names (a comma list of keys or names), else the first four. A choice made in
+ * the panel names keys only, so a node reporting none of them draws none; a
+ * hand-written list that names nothing it reports falls back to the first three.
  */
 function selectProbes(node: Node, wanted: string) {
   const candidates = probeCandidates(node)
   if (!candidates.length) return candidates
 
-  const names = wanted
-    .split(/[,，\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const terms = probeTerms(wanted)
+  if (!terms.length) return candidates.slice(0, AUTO_PROBES)
+  if (terms.includes(ALL_PROBES)) return candidates
 
-  let selected = candidates
-  if (names.length > 0) {
-    const matched = names.flatMap((n) =>
-      candidates.filter((c) => c.name === n || c.name.includes(n) || c.key.toUpperCase() === n.toUpperCase() || seededMatch(c.key, c.name, n)).slice(0, 1)
-    )
-    selected = matched.length ? [...new Set(matched)] : candidates.slice(0, 3)
-  } else {
-    selected = candidates.slice(0, 4)
+  const matched = terms.flatMap((n) => {
+    const byKey = candidates.find((c) => c.key === n.toLowerCase())
+    if (byKey) return [byKey]
+    return candidates.filter((c) => c.name === n || c.name.includes(n) || seededMatch(c.key, c.name, n)).slice(0, 1)
+  })
+  if (matched.length) return [...new Set(matched)]
+  return terms.every((n) => PROBE_KEYS.has(n.toLowerCase())) ? [] : candidates.slice(0, 3)
+}
+
+/** Every probe any of `nodes` reports, in the backend's order: what the settings panel offers. */
+export function availableProbes(nodes: readonly Node[]): { key: string; name: string }[] {
+  const seen = new Map<string, { key: string; name: string; id: number }>()
+  for (const n of nodes) {
+    for (const c of probeCandidates(n)) if (!seen.has(c.key)) seen.set(c.key, { key: c.key, name: c.name, id: c.id })
   }
-  return selected
+  return [...seen.values()].sort((a, b) => a.id - b.id).map(({ key, name }) => ({ key, name }))
 }
 
 /**
@@ -301,6 +325,9 @@ const CHART_COLORS = [
   "var(--color-chart-3)",
   "var(--color-chart-4)",
   "var(--color-chart-5)",
+  "var(--color-chart-6)",
+  "var(--color-chart-7)",
+  "var(--color-chart-8)",
 ] as const
 
 const SPARK_W = 240
@@ -1253,6 +1280,9 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
 export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; onOpen?: OpenNode }) {
   const { show, probes } = useContext(PingConfig)
   const lines = show ? buildNodeProbeLines(node, probes) : []
+  // A table row stays one line high: the rest are counted here and named in the tip.
+  const shown = lines.slice(0, TABLE_PROBES)
+  const more = lines.length - shown.length
   const clickable = !!onOpen && lines.length > 0
   const cellTip = lines.length
     ? `${lines
@@ -1289,16 +1319,17 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
       {!show ? null : lines.length ? (
         <>
           <div className="truncate">
-            {lines.map((l, i) => (
+            {shown.map((l, i) => (
               <span key={l.key} className={latencyTone(l.latest)}>
                 {i > 0 && <span className="text-muted-foreground"> · </span>}
                 {l.latest === undefined ? "—" : l.latest === null ? t("超时") : Math.round(l.latest)}
               </span>
             ))}
-            {lines.some((l) => typeof l.latest === "number") && <span className="text-muted-foreground"> ms</span>}
+            {shown.some((l) => typeof l.latest === "number") && <span className="text-muted-foreground"> ms</span>}
+            {more > 0 && <span className="text-muted-foreground"> +{more}</span>}
           </div>
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground transition-colors group-hover/ping:text-foreground">
-            {lines.map((l) => l.name).join(" · ")}
+            {shown.map((l) => l.name).join(" · ")}
           </div>
         </>
       ) : (

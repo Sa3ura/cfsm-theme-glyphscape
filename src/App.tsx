@@ -14,7 +14,7 @@ import { SceneMenu, ThemeMenu, type SceneChoice, type ThemeChoice } from "@/comp
 import { TipLayer } from "@/components/Tip"
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useCfsmNodes } from "@/lib/api"
+import { useCfsmNodes, type Node } from "@/lib/api"
 import { loadSiteConfigsOnce, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
 import { t, tk, useLanguage } from "@/lib/i18n"
@@ -37,6 +37,8 @@ import { sceneIcon, sceneOff } from "@/lib/sceneIcons"
 import { resolveCustomSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
 import { cn } from "@/lib/utils"
 import type { SiteConfig } from "@/types/cfsm"
+
+const NO_NODES: readonly Node[] = []
 
 function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
   document.title = [nodeName, siteName || "CF Server Monitor"].filter(Boolean).join(" · ")
@@ -637,6 +639,7 @@ export default function App() {
               {canFetchServers && (
                 <SettingsMenu
                   config={config}
+                  nodes={nodes ?? NO_NODES}
                   authorized={authorized}
                   onUpdate={updateLocalConfig}
                   onSaveServer={handleSaveServerConfig}
