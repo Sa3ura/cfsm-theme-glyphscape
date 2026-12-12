@@ -121,7 +121,10 @@ function probeCandidates(node: Node) {
 const seededMatch = (key: string, name: string, term: string) =>
   (key === "ct" || key === "cu" || key === "cm") && carrierName(key, term) === name
 
-/** `ping_probes` for every probe a node reports, those added later included. */
+/**
+ * In `ping_probes`, every probe a node reports, those added later included. Keys
+ * listed with it come first in their order (`bd,ct,*`), the rest after them.
+ */
 export const ALL_PROBES = "*"
 /** How many probes a card draws while the visitor has chosen none. */
 export const AUTO_PROBES = 4
@@ -129,6 +132,8 @@ export const AUTO_PROBES = 4
 export const TABLE_PROBES = 4
 
 const PROBE_KEYS = new Set<string>(getCfsmCarriers().map((c) => c.key))
+/** Whether a `ping_probes` term is a probe key (`ct`, `node_1`), as the settings panel writes. */
+export const isProbeKey = (term: string) => PROBE_KEYS.has(term.toLowerCase())
 
 /** The terms of a `ping_probes` value: probe keys from the settings panel, or names written by hand. */
 export function probeTerms(wanted: string): string[] {
@@ -139,10 +144,11 @@ export function probeTerms(wanted: string): string[] {
 }
 
 /**
- * The carriers a card draws, in order: every one for `*`, else the ones `wanted`
- * names (a comma list of keys or names), else the first four. A choice made in
- * the panel names keys only, so a node reporting none of them draws none; a
- * hand-written list that names nothing it reports falls back to the first three.
+ * The carriers a card draws, in order: the ones `wanted` names (a comma list of
+ * keys or names) in its order, followed by every other one when it holds `*`;
+ * the first four when it is empty. A choice made in the panel names keys only,
+ * so a node reporting none of them draws none; a hand-written list that names
+ * nothing it reports falls back to the first three.
  */
 function selectProbes(node: Node, wanted: string) {
   const candidates = probeCandidates(node)
@@ -150,15 +156,20 @@ function selectProbes(node: Node, wanted: string) {
 
   const terms = probeTerms(wanted)
   if (!terms.length) return candidates.slice(0, AUTO_PROBES)
-  if (terms.includes(ALL_PROBES)) return candidates
 
-  const matched = terms.flatMap((n) => {
-    const byKey = candidates.find((c) => c.key === n.toLowerCase())
-    if (byKey) return [byKey]
-    return candidates.filter((c) => c.name === n || c.name.includes(n) || seededMatch(c.key, c.name, n)).slice(0, 1)
-  })
-  if (matched.length) return [...new Set(matched)]
-  return terms.every((n) => PROBE_KEYS.has(n.toLowerCase())) ? [] : candidates.slice(0, 3)
+  const listed = terms.filter((n) => n !== ALL_PROBES)
+  const matched = [
+    ...new Set(
+      listed.flatMap((n) => {
+        const byKey = candidates.find((c) => c.key === n.toLowerCase())
+        if (byKey) return [byKey]
+        return candidates.filter((c) => c.name === n || c.name.includes(n) || seededMatch(c.key, c.name, n)).slice(0, 1)
+      }),
+    ),
+  ]
+  if (listed.length < terms.length) return [...matched, ...candidates.filter((c) => !matched.includes(c))]
+  if (matched.length) return matched
+  return terms.every(isProbeKey) ? [] : candidates.slice(0, 3)
 }
 
 /** Every probe any of `nodes` reports, in the backend's order: what the settings panel offers. */
