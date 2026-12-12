@@ -140,7 +140,7 @@ const OsIcon = memo(function OsIcon({ os, apiBase }: { os: string; apiBase?: str
   const src = getPublicAssetUrl(`os-icons/${osIconFile(os)}`, apiBase)
   const [failed, setFailed] = useState<string | null>(null)
   if (failed === src) return null
-  return <img src={src} alt="" title={os} onError={() => setFailed(src)} className="size-3 shrink-0 object-contain" />
+  return <img src={src} alt="" data-tip={os} onError={() => setFailed(src)} className="size-3 shrink-0 object-contain" />
 })
 
 function trafficFoot(node: Node) {

@@ -34,6 +34,9 @@ export function TipLayer() {
     document.body.append(box)
 
     let target: HTMLElement | null = null
+    // Whether the hint was tied to `target` as its description; not when it only
+    // repeats the element's own label, which a screen reader would read twice.
+    let described = false
     let timer = 0
     let closedAt = 0
 
@@ -53,13 +56,14 @@ export function TipLayer() {
       box.textContent = text
       box.hidden = false
       place(el)
-      el.setAttribute("aria-describedby", box.id)
+      described = el.getAttribute("aria-label") !== text
+      if (described) el.setAttribute("aria-describedby", box.id)
     }
     const hide = () => {
       clearTimeout(timer)
       pending = null
       if (!target) return
-      target.removeAttribute("aria-describedby")
+      if (described) target.removeAttribute("aria-describedby")
       target = null
       closedAt = performance.now()
       box.hidden = true

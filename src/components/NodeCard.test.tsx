@@ -61,6 +61,9 @@ describe("NodeCard traffic reset", () => {
     const mark = host.querySelector('[aria-label*="重置"]')
     expect(mark?.getAttribute("aria-label")).toBe("29 天后重置 · 2027-01-09 (UTC)")
     expect(mark?.textContent).toBe("29天")
+    // The page's own hint, not the browser's: nothing on the card has a native title.
+    expect(mark?.getAttribute("data-tip")).toBe("29 天后重置 · 2027-01-09 (UTC)")
+    expect(host.querySelector("[title]")).toBeNull()
     done()
   })
 
