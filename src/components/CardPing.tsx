@@ -1350,31 +1350,48 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
   )
 })
 
-export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onClick?: () => void }) {
+/**
+ * The detail page's latency summary: one carrier per row, name / loss / latency
+ * in columns so the figures line up however many carriers are shown and end
+ * flush with the other facts' values (loss goes before the latency, so rows
+ * without loss leave no gap at the right edge). With the
+ * cards' `grid` layout two carriers share a row, in the cards' order (left then
+ * right), once the column is wide enough (`@md`, from the `@container` around
+ * it); narrower, it stays one per row rather than wrapping mid-pair.
+ */
+export function PingSummaryLines({ lines, layout = "rows", onClick }: { lines: ProbeLine[]; layout?: PingLayout; onClick?: () => void }) {
   if (!lines.length) return null
+  const paired = layout === "grid" && lines.length > 1
   const content = lines.map((l, i) => (
-    <span key={l.key}>
-      {i > 0 && <span className="text-muted-foreground"> · </span>}
-      <span className="whitespace-nowrap">
-        <span className="text-muted-foreground">{l.name}</span>
+    <span key={l.key} data-probe={l.key} className="contents">
+      <span className={cn("min-w-0 pr-3 text-left break-words text-muted-foreground", paired && i % 2 === 1 && "@md:pl-6")}>
+        {l.name}
         {l.route && <RouteBadge route={l.route} compact className="ml-1 align-middle" />}
-        {" "}
-        <span className={latencyTone(l.latest)}>{ms(l.latest)}</span>
+      </span>
+      <span className="text-right whitespace-nowrap">
         {l.loss === null ? (
-          <span className="ml-1 text-[11px] text-hot">({t("丢包超时")})</span>
+          <span className="pr-1.5 text-[11px] text-hot">({t("丢包超时")})</span>
         ) : typeof l.loss === "number" && l.loss > 0 ? (
-          <span className={cn("ml-1 text-[11px]", lossTone(l.loss))}>({l.loss.toFixed(1)}%)</span>
+          <span className={cn("pr-1.5 text-[11px]", lossTone(l.loss))}>({l.loss.toFixed(1)}%)</span>
         ) : null}
       </span>
+      <span className={cn("text-right whitespace-nowrap", latencyTone(l.latest))}>{ms(l.latest)}</span>
     </span>
   ))
-  if (!onClick) return <span>{content}</span>
+  const gridCls = cn(
+    "inline-grid grid-cols-[minmax(0,auto)_auto_auto] items-baseline gap-y-1 align-top",
+    paired && "@md:grid-cols-[minmax(0,auto)_auto_auto_minmax(0,auto)_auto_auto]",
+  )
+  if (!onClick) return <span className={gridCls}>{content}</span>
   return (
     <button
       type="button"
       onClick={onClick}
       data-tip={t("查看网络延迟图表")}
-      className="cursor-pointer rounded-sm text-right outline-none hover:underline hover:decoration-border hover:underline-offset-4 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      className={cn(
+        gridCls,
+        "cursor-pointer rounded-sm outline-none hover:underline hover:decoration-border hover:underline-offset-4 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+      )}
     >
       {content}
     </button>
@@ -1382,8 +1399,8 @@ export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onCli
 }
 
 export function PingSummary({ node, onClick }: { node: Node; onClick?: () => void }) {
-  const { show, probes } = useContext(PingConfig)
+  const { show, probes, layout } = useContext(PingConfig)
   const lines = useMemo(() => (show ? buildNodeProbeLines(node, probes) : []), [show, node, probes])
   if (!show || !lines.length) return null
-  return <PingSummaryLines lines={lines} onClick={onClick} />
+  return <PingSummaryLines lines={lines} layout={layout} onClick={onClick} />
 }

@@ -76,7 +76,7 @@ function parts(...items: (string | undefined | null)[]): React.ReactNode {
 
 function Facts({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="min-w-0">
+    <section className="@container min-w-0">
       <h3 className="mb-1 text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{title}</h3>
       <dl>{children}</dl>
     </section>
@@ -451,7 +451,7 @@ export function NodeDetail({
     setTab("latency")
     area.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
   }, [setTab])
-  const pingNow = pingLines.length ? <PingSummaryLines lines={pingLines} onClick={openLatencyTab} /> : null
+  const pingNow = pingLines.length ? <PingSummaryLines lines={pingLines} layout={pingSettings.layout} onClick={openLatencyTab} /> : null
   const expired = days !== null && days < 0
   // `aside` marks the bracketed conversion, which follows the price without a separator.
   const renewal: { text: string; tone?: string; aside?: boolean }[] = [
