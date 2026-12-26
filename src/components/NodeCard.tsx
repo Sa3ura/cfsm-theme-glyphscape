@@ -273,7 +273,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       data-node={node.id}
       className={cn(
-        "@container min-w-0 cursor-pointer flex-col p-4 transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "@container min-w-0 cursor-pointer flex-col p-4 max-[350px]:px-2.5 transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
         "[content-visibility:auto] [contain-intrinsic-block-size:auto_330px]",
         offline ? "border-hot/40 bg-(--offline-card) [--offline-card:color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
       )}
@@ -311,7 +311,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
           {/* inert: out of the tab order, the pointer and the accessibility tree at once,
               so the latency block's own button cannot be reached under the blur. */}
           <div inert={offline} className={cn("flex flex-1 flex-col", offline && "blur-[4px] grayscale opacity-45 select-none")}>
-          <div className="mt-4 mb-4 grid grid-cols-2 gap-x-4 gap-y-4">
+          <div className="mt-4 mb-4 grid grid-cols-2 gap-x-4 gap-y-4 max-[350px]:gap-x-2">
             <Meter
               label={t("CPU {n} 核", { n: node.cpu_cores })}
               pct={m ? m.cpu : null}

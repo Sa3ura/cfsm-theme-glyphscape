@@ -58,7 +58,7 @@ function Wake({ ids }: { ids: string[] }) {
   const history = evenGrain(throughput(ids))
   if (history.length < 2) {
     return (
-      <div className="mt-4">
+      <div className="mt-4 max-sm:mt-2">
         <div className="flex h-10 items-end sm:h-14">
           <div className="w-full border-t border-dashed border-muted-foreground/40" />
         </div>
@@ -85,7 +85,7 @@ function Wake({ ids }: { ids: string[] }) {
   const area = (p: P) => `${curve(p)} L100,40 L${p[0][0]},40 Z`
   const rx = points((s) => s.rx), tx = points((s) => s.tx)
   return (
-    <div className="mt-4">
+    <div className="mt-4 max-sm:mt-2">
       <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-10 w-full sm:h-14" aria-hidden>
         <defs>
           <linearGradient id="wake-rx" x1="0" y1="0" x2="0" y2="1">
@@ -116,10 +116,10 @@ function Wake({ ids }: { ids: string[] }) {
 
 function Stat({ label, children, foot, wide = false, row = false }: { label: string; children: React.ReactNode; foot?: React.ReactNode; wide?: boolean; row?: boolean }) {
   return (
-    <div className={cn("min-w-0 sm:min-w-[8.5rem] sm:border-l sm:pl-5 sm:first:border-l-0 sm:first:pl-0", wide ? "col-span-2 sm:flex-[1.5]" : row ? "col-span-2 sm:flex-1" : "sm:flex-1")}>
+    <div className={cn("min-w-0 sm:min-w-[8.5rem] sm:border-l sm:pl-5 sm:first:border-l-0 sm:first:pl-0", wide ? "sm:flex-[1.5]" : row ? "max-sm:col-start-2 max-sm:row-start-1 sm:flex-1" : "sm:flex-1")}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-lg/tight font-medium sm:mt-1.5">{children}</dd>
-      {foot && <dd className="tnum mt-1 truncate text-xs text-muted-foreground">{foot}</dd>}
+      <dd className="mt-1 text-lg/tight font-medium max-sm:text-[15px] sm:mt-1.5">{children}</dd>
+      {foot && <dd className="tnum mt-1 truncate text-xs text-muted-foreground max-sm:text-[11px] max-sm:whitespace-normal">{foot}</dd>}
     </div>
   )
 }
@@ -228,7 +228,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
 
   return (
     <div data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="min-w-0">
-      <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground max-sm:gap-y-1 max-sm:text-xs">
         <span className="inline-flex h-7 items-center gap-2 rounded-full border bg-card/80 px-3 shadow-xs">
           <span className={cn("size-2 rounded-full", offline.length ? "bg-hot" : "bg-online")} />
           <span>
@@ -275,7 +275,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
         )}
       </p>
 
-      <div className="mt-5 flex flex-wrap gap-x-12 gap-y-4 sm:mt-7">
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:mt-7 sm:flex sm:flex-wrap sm:gap-x-12 sm:gap-y-4">
         {[
           { label: tk("实时下行"), value: now.rx, Icon: InIcon, tone: "text-rx" },
           { label: tk("实时上行"), value: now.tx, Icon: OutIcon, tone: "text-tx" },
@@ -285,17 +285,22 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
               <Icon className={cn("size-3.5", tone)} />
               {t(label)}
             </div>
-            <RollingFigure value={value} format={rate} className="mt-1.5 block text-3xl/none font-medium tracking-tight sm:text-5xl/none" />
+            <RollingFigure value={value} format={rate} className="mt-1.5 block text-[clamp(1.375rem,7vw,1.875rem)]/none font-medium tracking-tight sm:text-5xl/none" />
           </div>
         ))}
       </div>
       <Wake ids={nodes.map((n) => n.id)} />
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-5 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
         {showTraffic && (
-          <Stat wide label={t("本月流量")} foot={`${t("累计")} ↓${bytes(add((n) => n.total_rx))} ↑${bytes(add((n) => n.total_tx))}`}>
+          <Stat wide label={t("本月流量")} foot={
+            <>
+              {t("累计")} <span className="whitespace-nowrap">↓{bytes(add((n) => n.total_rx))}</span>{" "}
+              <span className="whitespace-nowrap">↑{bytes(add((n) => n.total_tx))}</span>
+            </>
+          }>
             <span className="tnum whitespace-nowrap">↓ {bytes(add((n) => n.month_rx))}</span>
-            <span className="tnum ml-3 whitespace-nowrap text-muted-foreground">↑ {bytes(add((n) => n.month_tx))}</span>
+            <span className="tnum ml-3 whitespace-nowrap max-sm:ml-1.5 text-muted-foreground">↑ {bytes(add((n) => n.month_tx))}</span>
           </Stat>
         )}
         {cost && (
@@ -309,7 +314,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
           </Stat>
         )}
         <Stat
-          row
+          row={showTraffic}
           label={t("最近到期")}
           foot={
             next ? (
@@ -335,7 +340,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
       </dl>
 
       {cost && (spend.count > 0 || left.count > 0) && (
-        <p className="tnum mt-5 text-[11px] text-muted-foreground">
+        <p className="tnum mt-5 max-sm:mt-2 text-[11px] text-muted-foreground">
           {t("汇率")} 1 USD = ¥{(usd ?? 0).toFixed(4)} · {rates.live ? t("{date} 更新", { date: rates.date.slice(5) }) : t("参考值，未取到当日汇率")}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&
             ` · ${t("{list} 无汇率，未计入", { list: [...new Set([...spend.missing, ...left.missing])].join(t("、")) })}`}
@@ -363,7 +368,7 @@ export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, c
   return (
     <section
       className={cn(
-        "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-6 px-4 pt-4 pb-8 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:sm:pb-20 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-28",
+        "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-3 px-4 pt-4 pb-8 max-sm:pt-2 max-sm:pb-4 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:sm:pb-20 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-28",
         summary && showGlobe && "lg:grid-cols-[minmax(0,1fr)_auto]",
       )}
     >
