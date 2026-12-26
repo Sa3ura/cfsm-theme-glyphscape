@@ -307,7 +307,8 @@ export function Globe({ markers, selected, onPick }: {
         if (p.z < 0.08) continue
         const x = cx + p.x * r, y = cy - p.y * r
         const active = m.code === selected || m.code === hover
-        const bead = 3.2 + Math.min(2.2, (m.count - 1) * 0.55) + (active ? 1 : 0)
+        const base = 3.2 + Math.min(2.2, (m.count - 1) * 0.55)
+        const bead = (size < 200 ? base * 0.7 : base) + (active ? 1 : 0)
         // Fading out towards the rim, where a marker is about to go behind.
         const near = Math.min(1, p.z * 3.5)
         const color = m.online > 0 ? colors.marker : colors.offline
@@ -330,7 +331,8 @@ export function Globe({ markers, selected, onPick }: {
         ctx.beginPath()
         ctx.arc(x, y, bead, 0, Math.PI * 2)
         ctx.fill()
-        if (m.count > 1) counts.push({ count: m.count, x, y, bead, near })
+        // The smaller phone globe has counts on its region chips.
+        if (m.count > 1 && (size >= 200 || active)) counts.push({ count: m.count, x, y, bead, near })
         if (active) {
           ctx.strokeStyle = colors.fg
           ctx.lineWidth = 1.25

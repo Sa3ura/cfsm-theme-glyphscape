@@ -607,12 +607,12 @@ export default function App() {
           {canFetchServers && (
             <SceneStage hostRef={headRef} scene={activeScene} feed={config.pond_feed} fish={config.pond_fish} />
           )}
-          <header className="relative z-20 mx-auto flex w-full max-w-[1320px] items-center gap-1 px-4 py-4 sm:px-6">
+          <header className="relative z-20 mx-auto flex w-full max-w-[1320px] items-center gap-1 px-4 py-4 max-sm:px-3 max-sm:py-2 sm:px-6">
             <button
               data-pond-avoid=""
               data-pond-dim="box"
               data-sky-dim=""
-              className="mr-auto flex min-w-0 items-center gap-2.5 font-semibold transition-opacity hover:opacity-70"
+              className="mr-auto flex min-w-0 items-center gap-2.5 max-sm:gap-1.5 font-semibold transition-opacity hover:opacity-70"
               onClick={() => go(null)}
             >
               <img
@@ -623,15 +623,15 @@ export default function App() {
               />
               <span className="truncate text-[15px]">{primaryConfig?.site_title || "CF Server Monitor"}</span>
             </button>
-            <div data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="flex shrink-0 items-center gap-1">
+            <div data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="flex shrink-0 items-center gap-1 max-sm:gap-0">
               <a
                 href={adminUrl}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap sm:h-8 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap max-sm:gap-1 max-sm:px-1.5 max-[350px]:w-10 max-[350px]:justify-center sm:h-8 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
               >
                 <DoorIcon className="size-4" />
-                {authorized ? t("后台") : t("登录")}
+                <span className="max-[350px]:sr-only">{authorized ? t("后台") : t("登录")}</span>
               </a>
-              <span className="mx-1 h-4 w-px bg-border" aria-hidden />
+              <span className="mx-1 h-4 w-px bg-border max-sm:hidden" aria-hidden />
               {config.pond && canFetchServers && (
                 <SceneMenu choice={shown ? scene : "off"} scene={scene} onPick={pickScene} />
               )}
@@ -769,7 +769,7 @@ export default function App() {
           {config.footer.trim() && <p className="mb-1 break-words">{config.footer.trim()}</p>}
           <p>
             <a
-              className="hover:text-foreground"
+              className="hover:text-foreground max-sm:mb-1 max-sm:block"
               href="https://github.com/huilang-me/CF-Server-Monitor/"
               target="_blank"
               rel="noreferrer"
@@ -777,10 +777,10 @@ export default function App() {
             >
               Powered by CF Server Monitor
             </a>
-            <span className="mx-1.5 opacity-50">·</span>
+            <span className="mx-1.5 opacity-50 max-sm:hidden">·</span>
             <a className="hover:text-foreground" href="https://github.com/Sa3ura/cfsm-theme-glyphscape" target="_blank" rel="noreferrer">cfsm-theme-glyphscape</a>
             {" "}
-            <span className="opacity-75">
+            <span className="opacity-75 max-sm:whitespace-nowrap">
               ({t("基于")}{" "}
               <a className="hover:text-foreground" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>)
             </span>

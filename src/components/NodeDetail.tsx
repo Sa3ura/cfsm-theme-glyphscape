@@ -50,9 +50,9 @@ function despikeWindow(points: { ts: number }[]): number {
 function Fact({ label, value }: { label: string; value?: React.ReactNode }) {
   if (value === null || value === undefined || value === "") return null
   return (
-    <div className="flex min-w-0 items-baseline justify-between gap-4 border-b border-dashed py-2 last:border-b-0">
+    <div className="flex min-w-0 items-baseline justify-between gap-4 border-b border-dashed py-2 max-sm:gap-2 max-sm:py-1.5 last:border-b-0">
       <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
-      <dd className="tnum min-w-0 text-right text-[13px] break-words">{value}</dd>
+      <dd className="tnum min-w-0 text-right text-[13px] break-words max-sm:text-xs max-sm:text-pretty">{value}</dd>
     </div>
   )
 }
@@ -474,7 +474,7 @@ export function NodeDetail({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
+      <div className="grid gap-x-10 gap-y-6 max-sm:gap-y-4 md:grid-cols-2">
         <Facts title={t("机器")}>
           <Fact label={t("系统")} value={parts(node.os, node.kernel)} />
           <Fact
@@ -599,7 +599,7 @@ export function NodeDetail({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div role="group" aria-label={t("时间范围")} className="flex flex-wrap gap-1">
+          <div role="group" aria-label={t("时间范围")} className="flex flex-wrap gap-1 max-sm:grid max-sm:w-full max-sm:grid-cols-3">
             {ranges.map((r) => (
               <button
                 key={r.hours}
@@ -701,7 +701,7 @@ export function NodeDetail({
                     {(pingSeries.length > 1 ||
                       pingSeries.some((s) => s.loss > 0) ||
                       pingSeries.some((s) => routeByProbeId.has(s.id))) && (
-                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      <div className={`flex flex-wrap items-center justify-center gap-1.5 ${pingSeries.length >= 4 ? "max-sm:grid max-sm:auto-rows-fr max-sm:grid-cols-2 max-sm:items-stretch" : ""}`}>
                         {pingSeries.map((s) => {
                           const shown = !hiddenProbes.includes(s.id)
                           const route = routeByProbeId.get(s.id)
@@ -713,12 +713,12 @@ export function NodeDetail({
                               onClick={() =>
                                 setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
                               }
-                              className={`inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2 text-xs transition-opacity sm:min-h-7 ${RING} ${
+                              className={`inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2 text-xs transition-opacity max-sm:min-w-0 max-sm:flex-wrap max-sm:justify-center max-sm:gap-1 max-sm:py-1 sm:min-h-7 ${RING} ${
                                 shown ? "" : "opacity-40"
                               }`}
                             >
                               <Swatch color={style(s.id).stroke} dash={denseProbes ? undefined : style(s.id).dash} />
-                              {s.name}
+                              <span className="contents max-sm:block max-sm:min-w-0 max-sm:break-words">{s.name}</span>
                               {route && <RouteBadge route={route} compact />}
                               {s.loss > 0 && (
                                 <span className="tnum opacity-60">

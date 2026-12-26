@@ -9,6 +9,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Fade only the gutters so the first and last country stay legible. */
+@media (width < 40rem) {
+  .region-chips {
+    mask-image: linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
+  }
+}
+
 /* Paper and ink, after the pond itself: the two page colours are the pond's own
    (`page` in vendor/ascii-pond/pond.js), so its water and the page are one
    surface. One accent, terracotta, for what needs attention and for the nodes on
