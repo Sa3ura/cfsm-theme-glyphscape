@@ -37,11 +37,9 @@ A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://gith
 - **Homepage latency in several styles, with no extra history polling**:
   - **Blocks** (a 20-slot latency bar), **Chart** (a mini SVG line per route) or **Values**, laid out in **1 col** or **2 col** (a 2×2 grid).
   - With "Show Node Details on Home" on in the admin panel, the first paint shows the last 2 hours. With it off, the lines build up in memory from WebSocket `batchUpdate` pushes. The homepage never polls `/api/history/all`.
-- **Three-network outbound and return route badges**:
+- **Three-network return route badges**:
   - Badges beside the latency rows show the China Telecom / Unicom / Mobile routes (CN2 GIA, 9929, CMIN2 and so on), coloured by class (premium / optimized / standard).
-  - When the backend also reports outbound routes (China → node): an outbound that matches the return route shows once; one that differs splits the badge into "Out X | Ret Y", each half in its own route's colour, and hovering shows the city and ASN of the probe that found the outbound route. The node page lists them as separate "Outbound routes" and "Return routes" rows.
-  - Where space runs short the badge falls back to "X/Y", then the return route with a dot in the outbound route's colour, then the return route alone, rather than cutting it off with "…".
-  - The route fields come from the [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) fork (return routes from `route-check.sh` on the node, outbound routes from Globalping in the admin panel). Without them no badges are shown and everything else works as usual.
+  - The route fields come from the [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) fork (return routes from `route-check.sh` on the node). Without them no badges are shown and everything else works as usual.
 - **Streaming / AI unlock**:
   - Cards show a row of short tags (NF, D+, YT, GPT, Claude, Gemini, TikTok) for each service: green unlocked, amber partly (Netflix originals only, ChatGPT web only, Disney+ coming soon), grey struck through unavailable, dashed failed to check. The better of IPv4 and IPv6 is shown; hovering gives both results, the region and when it was checked.
   - The node page lists every result by service and IPv4 / IPv6. Results older than 7 days fade and are marked as possibly out of date.
