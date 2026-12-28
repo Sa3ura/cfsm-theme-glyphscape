@@ -469,16 +469,17 @@ function SparkPingChart({
           const color = CHART_COLORS[i % CHART_COLORS.length]
           const hoveredVal = activeTs !== null ? model.paths[i]?.byTs.get(activeTs) : undefined
           const shownVal = activeTs !== null ? hoveredVal : line.latest
+          if (grid && line.route) {
+            return <GridRouteReading key={line.key} line={line} color={color} value={shownVal} showLoss={activeTs === null} />
+          }
           return (
             <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")}>
               <span
-                className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}
-                // A badge that does not fit drops out of the grid cell whole; the route stays here.
-                data-tip={grid && line.route ? `${line.name} (${line.route.value})` : undefined}
+                className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground"
               >
                 {/* In the 2 × 2 grid the name itself takes the line colour, saving the dot's width. */}
                 {!grid && <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
-                <ProbeLabel line={line} grid={grid} color={grid ? color : undefined} />
+                <ProbeLabel line={line} color={grid ? color : undefined} />
               </span>
               <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
               <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(shownVal))}>
@@ -963,36 +964,38 @@ function LatestValue({ line, value = line.latest, showLoss = true, tight = false
   )
 }
 
-/**
- * Carrier name with its route badge. In a single column the name keeps a fixed
- * width and the badge sits beside it. In the 2 × 2 grid (inside `GRID_LABEL_CLS`)
- * the badge is shown whole or not at all: when the value and loss leave too little
- * room it wraps onto the clipped second line, and the route stays in the tooltip.
- */
-function ProbeLabel({ line, grid, rowsNameMax = "max-w-[4.5rem]", color }: {
+/** Float the reading so a wrapped badge can use the entire next line. */
+function GridRouteReading({ line, color, summary, value = line.latest, showLoss }: {
   line: ProbeLine
-  grid: boolean
-  rowsNameMax?: string
-  /** Tints the name, standing in for the chart's colour dot where space is short. */
   color?: string
+  summary?: string
+  value?: number | null
+  showLoss?: boolean
 }) {
-  const route = line.route
   return (
-    <>
-      <span
-        className={cn("truncate", route && (grid ? "min-w-[1.5rem]" : cn("shrink-0", rowsNameMax)))}
-        style={color ? { color } : undefined}
-      >
+    <div className="flow-root min-h-[1.125rem] min-w-0 text-muted-foreground transition-colors group-hover/ping:text-foreground" data-tip={summary}>
+      <span className={cn("tnum float-right ml-1 whitespace-nowrap", latencyTone(value))}>
+        <LatestValue line={line} value={value} showLoss={showLoss} tight />
+      </span>
+      <span className="mr-1 inline-block max-w-[calc(100%-0.25rem)] truncate align-top" style={{ color }} data-tip={line.route ? `${line.name} (${line.route.value})` : line.name}>
         {line.name}
       </span>
-      {route && (
-        <RouteBadge
-          route={route}
-          compact
-          short={grid}
-          className={grid ? "shrink-0" : undefined}
-        />
-      )}
+      {line.route && <RouteBadge route={line.route} compact short className="align-top" />}
+    </div>
+  )
+}
+
+function ProbeLabel({ line, rowsNameMax = "max-w-[4.5rem]", color }: {
+  line: ProbeLine
+  rowsNameMax?: string
+  color?: string
+}) {
+  return (
+    <>
+      <span className={cn("truncate", line.route && cn("shrink-0", rowsNameMax))} style={{ color }}>
+        {line.name}
+      </span>
+      {line.route && <RouteBadge route={line.route} compact />}
     </>
   )
 }
@@ -1055,7 +1058,7 @@ function ProbeRow({
         className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
         data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
       >
-        <ProbeLabel line={line} grid={false} rowsNameMax="max-w-[3.25rem]" />
+        <ProbeLabel line={line} rowsNameMax="max-w-[3.25rem]" />
       </span>
       <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2.5" />
       <span className={cn("tnum text-right whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
@@ -1069,29 +1072,28 @@ function ProbeRow({
 function ProbeCell({ line, hours, realtimeOnly = false }: { line: ProbeLine; hours: number; realtimeOnly?: boolean }) {
   const summary = probeSummary(line, hours, realtimeOnly)
   return (
-    <div className="min-w-0 space-y-1 text-xs">
-      <div className="flex min-h-[1.125rem] min-w-0 items-center gap-1">
-        <span
-          className={cn(GRID_LABEL_CLS, "text-muted-foreground transition-colors group-hover/ping:text-foreground")}
-          data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
-        >
-          <ProbeLabel line={line} grid />
-        </span>
-        <span className={cn("tnum ml-auto shrink-0 whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
-          <LatestValue line={line} tight />
-        </span>
-      </div>
+    <div className="flex min-w-0 flex-col justify-between gap-1 text-xs">
+      {line.route ? (
+        <GridRouteReading line={line} summary={summary} />
+      ) : (
+        <div className="flex min-h-[1.125rem] min-w-0 items-center gap-1">
+          <span
+            className="truncate text-muted-foreground transition-colors group-hover/ping:text-foreground"
+            data-tip={`${line.name} · ${summary}`}
+          >
+            {line.name}
+          </span>
+          <span className={cn("tnum ml-auto shrink-0 whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
+            <LatestValue line={line} tight />
+          </span>
+        </div>
+      )}
       <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2" />
     </div>
   )
 }
 
 const GRID_CLS = "grid grid-cols-2 gap-x-4"
-/**
- * Name + badge in a 2 × 2 cell: one 16 px line, wrapping hidden below it, so a
- * badge that does not fit beside the name drops out whole instead of truncating.
- */
-const GRID_LABEL_CLS = "flex h-4 min-w-0 flex-wrap content-start items-center gap-x-1 overflow-hidden"
 
 function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: number; grid: boolean }) {
   return (
@@ -1102,10 +1104,13 @@ function CompactPingGrid({ lines, hours, grid }: { lines: ProbeLine[]; hours: nu
           line.loss === null ? ` · ${t("丢包 超时")}` : lossNum > 0 ? ` · ${t("丢包 {n} %", { n: lossNum.toFixed(1) })}` : ""
         const routeSuffix = line.route ? ` (${line.route.value})` : ""
         const summary = `${line.name}${routeSuffix} · ${t("实时延迟（近 {n} 小时详细曲线请点击查看）", { n: hours })}${lossSuffix}\n${toneLegend()}`
+        if (grid && line.route) {
+          return <GridRouteReading key={line.key} line={line} summary={summary} />
+        }
         return (
           <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")} data-tip={summary}>
-            <span className={cn("text-muted-foreground transition-colors group-hover/ping:text-foreground", grid ? GRID_LABEL_CLS : "flex min-w-0 items-center gap-1.5")}>
-              <ProbeLabel line={line} grid={grid} />
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground">
+              <ProbeLabel line={line} />
             </span>
             <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border/55" />
             <span className={cn("tnum shrink-0 whitespace-nowrap", latencyTone(line.latest))}>
