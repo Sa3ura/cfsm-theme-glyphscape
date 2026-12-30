@@ -40,7 +40,6 @@ const en: Record<string, string> = {
   "续费": "Renewal",
   "月均支出": "Monthly spend",
   "还没有填写价格": "No prices set",
-  "没有可折算的": "Nothing to value",
   "汇率": "Rate",
   "{date} 更新": "updated {date}",
   "参考值，未取到当日汇率": "reference rate, today's not fetched",

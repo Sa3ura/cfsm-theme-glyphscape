@@ -37,14 +37,14 @@ describe("NodeTable", () => {
     vi.unstubAllGlobals()
   })
 
-  const draw = (servers: Server[], props: Partial<ComponentProps<typeof mod.NodeTable>> = {}) => {
+  const draw = (servers: Server[], props: Partial<ComponentProps<typeof mod.NodeTable>> = {}, authorization = false) => {
     const host = document.createElement("div")
     document.body.append(host)
     const root = dom.createRoot(host)
     act(() =>
       root.render(
         <mod.NodeTable
-          nodes={servers.map((s) => adapter.serverToNode(s))}
+          nodes={servers.map((s) => adapter.serverToNode(s, { authorization }))}
           price={false}
           ping={false}
           rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }}
@@ -136,6 +136,18 @@ describe("NodeTable", () => {
       }
       expect(rows[1].querySelector('[data-cell="ping"] [role="button"]')).toBeNull()
       expect(rows[1].querySelector('[data-cell="traffic"]')?.textContent).toContain("29 天后重置")
+    } finally {
+      done()
+    }
+  })
+
+  it("shows the admin value without the hidden expiry in the billing cell", () => {
+    const { rows, done } = draw([raw("admin", { price: "30", currency: "CNY", billing_cycle: "monthly",
+      expire_date: "2026-12-31", sysConfig: { show_expire: false } })], { price: true }, true)
+    try {
+      const cell = rows[0].querySelector('[data-cell="billing"]')?.textContent
+      expect(cell).toContain("剩余")
+      expect(cell).not.toContain("到期")
     } finally {
       done()
     }

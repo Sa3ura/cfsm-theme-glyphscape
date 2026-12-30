@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react"
+import { Fragment, memo, useEffect, useMemo, useState } from "react"
 import { BackIcon, InIcon, OutIcon } from "@/components/icons"
 
 import { Badge } from "@/components/ui/badge"
@@ -11,12 +11,12 @@ import { NodeLink } from "@/components/NodeLink"
 import { RouteStrip } from "@/components/RouteBadge"
 import { UnlockStrip } from "@/components/UnlockBadges"
 import type { Node } from "@/lib/api"
-import { convert, remaining, type Rates } from "@/lib/cost"
+import { convert, type Rates } from "@/lib/cost"
 import { bytes, cycle, money, nextTrafficReset, osName, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
 import { readings } from "@/lib/ledger"
-import { daysLeft, deployed, showsTraffic } from "@/lib/nodeStatus"
+import { daysLeft, deployed, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { osIconFile } from "@/lib/osIcon"
 import { openInNewTab } from "@/lib/route"
 import { trouble } from "@/lib/trouble"
@@ -119,7 +119,9 @@ function Expiry({ days }: { days: number | null }) {
   )
 }
 
-const Price = memo(function Price({ price, currency, billing_cycle, days, rates, primary }: {
+const Price = memo(function Price({ price, currency, billing_cycle, days, left, showPrice, rates, primary }: {
+  left: number | null
+  showPrice: boolean
   price: number
   currency: string
   billing_cycle: string
@@ -128,7 +130,6 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
   primary: "CNY" | "USD"
 }) {
   const node = { price, currency, billing_cycle }
-  const left = remaining(node, days)
   const code = currency.toUpperCase()
   const pick = (both: { cny: number; usd: number }) => (primary === "CNY" ? money(both.cny, "CNY") : money(both.usd, "USD"))
   const billed = node.price > 0 && code !== "CNY" && code !== "USD" ? convert(node.price, code, rates) : null
@@ -136,7 +137,7 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
   return (
     <LedgerLine label={t("费用")} className="ledger-price mt-1">
       <div className="ledger-flow flex-wrap">
-        <span
+        {showPrice && <span
           className="tnum min-w-0 wrap-anywhere"
           data-tip={node.price > 0 ? t("账单 {v}", { v: `${money(node.price, code)} / ${cycle(node.billing_cycle)}` }) : undefined}
         >
@@ -148,11 +149,11 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
           ) : (
             <span className="text-muted-foreground">{t("免费")}</span>
           )}
-        </span>
+        </span>}
         {left !== null && (
           <span
             className="tnum ledger-end inline-flex min-w-0 items-baseline gap-1 wrap-anywhere"
-            data-tip={`${t("剩余 {n} 天按当前价格折算", { n: days })}${worth ? `${t("：")}${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
+            data-tip={days === null ? undefined : `${t("剩余 {n} 天按当前价格折算", { n: days })}${worth ? `${t("：")}${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
           >
             <span className="shrink-0 text-muted-foreground">{t("剩余")}</span>
             <span className="font-medium">{worth ? pick(worth) : money(left, code)}</span>
@@ -228,6 +229,7 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
 }) {
   const m = node.online ? node.metrics : null
   const days = daysLeft(node)
+  const left = price ? visibleRemaining(node, days) : null
   const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
   const showTf = showsTraffic(node)
@@ -298,8 +300,10 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
           {offline ? (
             node.routes.length > 0 && <RouteStrip routes={node.routes} compact className="mt-2 border-t pt-2" />
           ) : <CardPing node={node} onOpen={onOpen} />}
-          {showPrice && (
+          {(showPrice || left !== null) && (
             <Price
+              left={left}
+              showPrice={showPrice}
               price={node.price}
               currency={node.currency}
               billing_cycle={node.billing_cycle}
@@ -331,7 +335,11 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
               <Country node={node} className="h-5 w-7.5 rounded-[3px] sm:h-6 sm:w-9" />
             </span>
           )}
-          <h1 className="min-w-0 text-2xl font-medium tracking-tight break-words sm:text-4xl">{node.name}</h1>
+          <h1 className="min-w-0 text-2xl font-medium tracking-tight text-balance [overflow-wrap:anywhere] sm:text-4xl">
+            {node.name.split(/(?<=[._])/).map((part, i) => (
+              <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>
+            ))}
+          </h1>
         </div>
         <Status node={node} />
         {trouble(node).filter(({ kind }) => kind !== "offline").map(({ kind, text, tone }) => (
