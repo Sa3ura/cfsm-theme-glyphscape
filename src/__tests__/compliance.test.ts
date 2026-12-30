@@ -21,6 +21,7 @@ import {
   isAllowedHours,
   loadSiteConfigsOnce,
   resetSiteConfigCache,
+  verifyTurnstileToken,
   saveThemeOptions
 } from '@/lib/cfsmApi'
 import { resetApiBasesCache } from '@/lib/cfsmConfig'
@@ -135,6 +136,49 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
       expect(entries[0]?.config?.is_public).toBe(c.is_public)
       expect(entries[0]?.config?.turnstile_enabled).toBe(c.turnstile_enabled)
     }
+  })
+
+  it('shares config only within the same site and access scope, even if the old response arrives last', async () => {
+    let finish!: (response: Response) => void
+    const admin = new Promise<Response>(resolve => { finish = resolve })
+    const fetchConfig = vi.fn().mockReturnValueOnce(admin)
+      .mockImplementation(async () => Response.json({ authorization: false }))
+    vi.stubGlobal('fetch', fetchConfig)
+    localStorage.setItem(STORAGE_KEYS.JWT_TOKEN, 'test-admin')
+    const first = loadSiteConfigsOnce()
+    const second = loadSiteConfigsOnce()
+    expect(fetchConfig).toHaveBeenCalledTimes(1)
+    clearJwtToken()
+    const guest = await loadSiteConfigsOnce()
+    finish(Response.json({ authorization: true }))
+    await Promise.all([first, second])
+    expect((await loadSiteConfigsOnce())[0].config?.authorization).toBe(false)
+    expect(fetchConfig).toHaveBeenCalledTimes(2)
+    const meta = document.createElement('meta')
+    meta.name = 'apiBase'
+    meta.content = 'https://other.example'
+    document.head.append(meta)
+    try {
+      resetApiBasesCache()
+      const other = await loadSiteConfigsOnce()
+      expect(other[0].baseUrl).not.toBe(guest[0].baseUrl)
+      expect(fetchConfig).toHaveBeenCalledTimes(3)
+    } finally {
+      meta.remove()
+    }
+  })
+
+  it('reuses a successful challenge only until its verification is cleared', async () => {
+    const fetchConfig = vi.fn()
+      .mockResolvedValueOnce(Response.json({ verified: true, turnstile_verified: 'test-proof' }))
+      .mockResolvedValueOnce(Response.json({ verified: false }))
+    vi.stubGlobal('fetch', fetchConfig)
+    await verifyTurnstileToken('test-challenge')
+    expect((await loadSiteConfigsOnce())[0].config?.verified).toBe(true)
+    expect(fetchConfig).toHaveBeenCalledTimes(1)
+    clearTurnstileCache()
+    expect((await loadSiteConfigsOnce())[0].config?.verified).toBe(false)
+    expect(fetchConfig).toHaveBeenCalledTimes(2)
   })
 
   it('clears jwt_token on 401 and clears turnstile cache on 403 without reload loops', async () => {

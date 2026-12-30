@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { PrivateAuthGate, TurnstileGate, WsTimeoutModal } from "@/components/AuthGates"
 import { hasVisibleBilling } from "@/lib/nodeStatus"
@@ -15,9 +15,8 @@ import { SettingsMenu } from "@/components/SettingsMenu"
 import { SceneMenu, ThemeMenu, type SceneChoice, type ThemeChoice } from "@/components/ThemeMenu"
 import { TipLayer } from "@/components/Tip"
 import { Card } from "@/components/ui/card"
-import { Skeleton } from "@/components/ui/skeleton"
 import { useCfsmNodes, type Node } from "@/lib/api"
-import { loadSiteConfigsOnce, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
+import { loadSiteConfigsOnce, resetSiteConfigCache, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
 import { t, tk, useLanguage } from "@/lib/i18n"
 import {
@@ -35,13 +34,15 @@ import { chunk } from "@/lib/chunk"
 import { loadPondEngine, preloadPond } from "@/lib/pond"
 import { loadRealmEngine, preloadRealm } from "@/lib/realm"
 import { useRates } from "@/lib/rates"
-import { buildHashUrl, type DetailTab } from "@/lib/route"
+import { useArrival, useNodeRoute } from "@/lib/useNodeRoute"
+import { HeroFrame, ListFrame } from "@/components/HomeFrame"
+import { DetailFrame } from "@/components/DetailFrame"
 import { sceneIcon, sceneOff } from "@/lib/sceneIcons"
 import { resolveCustomSiteLogo, syncDocumentFavicon } from "@/lib/siteLogo"
 import { cn } from "@/lib/utils"
 import type { SiteConfig } from "@/types/cfsm"
 
-const NO_NODES: readonly Node[] = []
+const NO_NODES: Node[] = []
 
 function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
   document.title = [nodeName, siteName || "CF Server Monitor"].filter(Boolean).join(" · ")
@@ -66,7 +67,7 @@ function Detail(props: React.ComponentProps<typeof import("@/components/NodeDeta
   if (state === "failed") {
     return <EmptyState alert title={t("加载节点详情失败")} action={{ label: t("重试"), onClick: () => setState("loading") }} />
   }
-  return <Skeleton className="h-[34rem]" />
+  return <DetailFrame tab={props.tab} node={props.node} allowLongHistory={props.allowLongHistory} />
 }
 
 function stored(key: string): string | null {
@@ -91,154 +92,7 @@ function removeStored(key: string) {
   }
 }
 
-function revealCharts(smooth: boolean) {
-  const area = document.getElementById("node-charts")
-  if (!area) return false
-  const top = area.getBoundingClientRect().top
-  if (top > innerHeight * 0.45) area.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "instant" })
-  return true
-}
-function revealChartsSoon() {
-  const until = performance.now() + 1500
-  const look = () => {
-    if (!revealCharts(true) && performance.now() < until) requestAnimationFrame(look)
-  }
-  requestAnimationFrame(look)
-}
-
-function parseHashRoute(): { id: string | null; tab: DetailTab } {
-  const hash = location.hash || ""
-  const cleanHash = hash.startsWith("#") ? hash.slice(1) : hash
-  const [hashPath, hashQuery] = cleanHash.split("?")
-  const match =
-    hashPath.match(/^\/?server\/([^/?#]+)/) ||
-    hashPath.match(/^\/?node\/([^/?#]+)/) ||
-    location.pathname.match(/^\/(?:server|node)\/([^/?#]+)/)
-  const id = match ? decodeURIComponent(match[1]) : null
-  const params = new URLSearchParams(hashQuery || location.search)
-  const tab: DetailTab = id !== null && params.get("tab") === "latency" ? "latency" : "resources"
-  return { id, tab }
-}
-
 const MOTION = matchMedia("(prefers-reduced-motion: reduce)")
-let landed: (() => void) | null = null
-let swapSeq = 0
-let swapTimer: ReturnType<typeof setTimeout> | undefined
-function swapPage(change: () => void) {
-  if (landed) {
-    const prev = landed
-    landed = null
-    clearTimeout(swapTimer)
-    prev()
-  }
-  if (typeof document.startViewTransition !== "function" || MOTION.matches || document.hidden) {
-    startTransition(change)
-    return
-  }
-  const root = document.documentElement
-  const seq = ++swapSeq
-  root.classList.add("route-swap")
-  const swap = document.startViewTransition(
-    () =>
-      new Promise<void>((resolve) => {
-        const finish = () => {
-          if (landed === finish) landed = null
-          clearTimeout(swapTimer)
-          resolve()
-        }
-        landed = finish
-        startTransition(change)
-        swapTimer = setTimeout(finish, 350)
-      }),
-  )
-  void swap.ready.catch(() => {})
-  void swap.updateCallbackDone.catch(() => {})
-  void swap.finished.catch(() => {}).finally(() => {
-    if (seq === swapSeq) root.classList.remove("route-swap")
-  })
-}
-
-function useNodeRoute() {
-  const [route, setRoute] = useState(parseHashRoute)
-  const current = useRef(route)
-  const listScroll = useRef(0)
-  const opened = useRef<string | null>(null)
-  const arrive = useRef<{ top: number; focus: string | null | "title"; charts?: boolean } | null>(null)
-
-  useEffect(() => {
-    const sync = () => {
-      const next = parseHashRoute()
-      current.current = next
-      swapPage(() => setRoute(next))
-    }
-    addEventListener("hashchange", sync)
-    addEventListener("popstate", sync)
-    return () => {
-      removeEventListener("hashchange", sync)
-      removeEventListener("popstate", sync)
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    if (landed) {
-      const done = landed
-      landed = null
-      queueMicrotask(done)
-    }
-    const next = arrive.current
-    if (!next) return
-    arrive.current = null
-    scrollTo(0, next.top)
-    if (next.charts && !revealCharts(false)) revealChartsSoon()
-    const target =
-      next.focus === "title"
-        ? (next.charts && document.getElementById("node-tab-latency")) || document.querySelector<HTMLElement>("h1")
-        : next.focus === null
-          ? null
-          : document.querySelector<HTMLElement>(`[data-node="${CSS.escape(next.focus)}"]`)
-    if (target) {
-      if (target.tagName === "H1" && !target.hasAttribute("tabindex")) target.tabIndex = -1
-      target.focus({ preventScroll: true })
-    }
-  }, [route.id, route.tab])
-
-  const go = useCallback((next: string | null, tab: DetailTab = "resources") => {
-    const from = current.current.id
-    const targetHash = buildHashUrl(next, tab)
-    if (next !== null && from === null) {
-      listScroll.current = scrollY
-      opened.current = next
-    }
-    if (location.hash !== targetHash) history.pushState({}, "", targetHash)
-    const back = next === null && from !== null
-    arrive.current = {
-      top: back ? listScroll.current : 0,
-      focus: next === null ? (back ? opened.current : null) : "title",
-      charts: next !== null && tab === "latency",
-    }
-    const target = { id: next, tab: next === null ? ("resources" as const) : tab }
-    current.current = target
-    swapPage(() => setRoute(target))
-  }, [])
-
-  const setTab = useCallback((tab: DetailTab) => {
-    const id = current.current.id
-    if (id === null || current.current.tab === tab) return
-    const targetHash = buildHashUrl(id, tab)
-    if (location.hash !== targetHash) history.replaceState({}, "", targetHash)
-    const next = { id, tab }
-    current.current = next
-    setRoute(next)
-  }, [])
-
-  useEffect(() => {
-    const opening = current.current
-    if (opening.id !== null && opening.tab === "latency" && scrollY === 0) revealChartsSoon()
-  }, [])
-
-  return [route.id, route.tab, go, setTab] as const
-}
-
 const STACKED = matchMedia("(max-width: 1023px)")
 function subscribeStacked(notify: () => void) {
   STACKED.addEventListener("change", notify)
@@ -247,16 +101,15 @@ function subscribeStacked(notify: () => void) {
 
 const DARK_MEDIA = matchMedia("(prefers-color-scheme: dark)")
 
+function subscribeDark(notify: () => void) {
+  DARK_MEDIA.addEventListener("change", notify)
+  return () => DARK_MEDIA.removeEventListener("change", notify)
+}
+
 function useTheme(mode: Config["color_mode"] | null) {
   const [saved, setSaved] = useState(() => stored("theme"))
   const [remembered] = useState(() => stored("glyphscape:mode"))
-  const system = useSyncExternalStore(
-    (notify) => {
-      DARK_MEDIA.addEventListener("change", notify)
-      return () => DARK_MEDIA.removeEventListener("change", notify)
-    },
-    () => DARK_MEDIA.matches,
-  )
+  const system = useSyncExternalStore(subscribeDark, () => DARK_MEDIA.matches)
   const site = mode ?? remembered
   const dark = saved ? saved === "dark" : site === "dark" || (site !== "light" && system)
 
@@ -367,10 +220,12 @@ export default function App() {
   }, [applySiteEntries])
 
   const handleUnauthorized = useCallback(() => {
+    resetSiteConfigCache()
     setAuthRequired(true)
   }, [])
 
   const handleForbidden = useCallback(() => {
+    resetSiteConfigCache()
     setTurnstileRequired(true)
   }, [])
 
@@ -380,7 +235,8 @@ export default function App() {
   }, [])
 
   const canFetchServers = !configLoading && !configError && !!primaryConfig && !authRequired && !turnstileRequired
-  const [open, detailTab, go, setDetailTab] = useNodeRoute()
+  const { route, go, setTab: setDetailTab } = useNodeRoute(canFetchServers)
+  const { id: open, tab: detailTab } = route
 
   const { nodes, error, wsDown, resumeWs, retryWs, reloadNow, retryLoad } = useCfsmNodes({
     ready: canFetchServers,
@@ -394,7 +250,9 @@ export default function App() {
     lang,
   })
 
-  const [dark, themeChoice, pickTheme] = useTheme(config.color_mode)
+  useArrival(route, canFetchServers && nodes !== null)
+
+  const [dark, themeChoice, pickTheme] = useTheme(configLoading ? null : config.color_mode)
   const [shown, setShown] = useState(() => stored("glyphscape:pond") !== "off")
   const [pickedScene, setPickedScene] = useState(() => stored("glyphscape:scene"))
   const [siteScene] = useState(() => stored("glyphscape:scene-site"))
@@ -424,6 +282,10 @@ export default function App() {
   }
 
   const activeScene: SceneChoice = sceneOff(shown, configLoading, config.pond, siteScene) ? "off" : scene
+  const [layout, setLayout] = useState<"cards" | "table">(() => (stored("glyphscape:view") === "table" ? "table" : "cards"))
+  useEffect(() => store("glyphscape:view", layout), [layout])
+
+  const stacked = useSyncExternalStore(subscribeStacked, () => STACKED.matches)
   const listRef = useRef<HTMLElement>(null)
   const footRef = useRef<HTMLElement>(null)
   const listTop = useRef<{ scene: SceneChoice; top: number } | null>(null)
@@ -439,7 +301,7 @@ export default function App() {
     for (const el of [list, footRef.current]) {
       el?.animate([{ transform: from }, { transform: "none" }], { duration: 560, easing: "cubic-bezier(0.37, 0, 0.63, 1)" })
     }
-  })
+  }, [activeScene, open, layout, configLoading, !!nodes, lang, stacked])
 
   const sceneSeen = useRef(false)
   useEffect(() => {
@@ -462,7 +324,10 @@ export default function App() {
 
   // The most latency lines any card draws (after the probe filter). A number, so the
   // 1 s WS refresh of `nodes` leaves the ping settings below alone unless it moves.
-  const probeLines = useMemo(() => maxProbeLines(nodes ?? [], config.ping_probes), [nodes, config.ping_probes])
+  const probeLines = useMemo(
+    () => config.show_ping && open === null ? maxProbeLines(nodes ?? [], config.ping_probes) : 0,
+    [nodes, config.show_ping, config.ping_probes, open],
+  )
 
   const pingSettings = useMemo(
     () => ({
@@ -487,14 +352,11 @@ export default function App() {
   })
   useEffect(() => store("glyphscape:sort", filters.sort), [filters.sort])
 
-  const [layout, setLayout] = useState<"cards" | "table">(() => (stored("glyphscape:view") === "table" ? "table" : "cards"))
-  useEffect(() => store("glyphscape:view", layout), [layout])
-
   const sorted = useMemo(
-    () => [...(nodes ?? [])].sort((a, b) => a.sort - b.sort || a.id.localeCompare(b.id)),
-    [nodes],
+    () => open !== null ? NO_NODES : [...(nodes ?? [])].sort((a, b) => a.sort - b.sort || a.id.localeCompare(b.id)),
+    [nodes, open],
   )
-  const selected = sorted.find((n) => n.id === open || n.rawId === open)
+  const selected = open === null ? undefined : nodes?.find((n) => n.id === open) ?? nodes?.find((n) => n.rawId === open)
   const effectiveSort = canSort(sorted, filters.sort, config.show_price, config.show_ping) ? filters.sort : "default"
   const effectiveGroup = config.show_groups ? filters.group : null
   const pingRanks = usePingRanks(sorted, effectiveSort === "ping" && open === null, pingSettings)
@@ -507,19 +369,24 @@ export default function App() {
     () => (query ? narrow(sorted, { ...filters, group: effectiveGroup, sort: effectiveSort, query: "" }, pingRanks).shown : view.shown),
     [sorted, filters, effectiveGroup, effectiveSort, query, pingRanks, view.shown],
   )
-  const stacked = useSyncExternalStore(subscribeStacked, () => STACKED.matches)
   const splitRegions = config.show_globe && stacked && view.inGroup.some((n) => n.country)
   const pickRegion = useCallback((region: string | null) => setFilters((f) => ({ ...f, region })), [])
+
+  const pickFromGlobe = useCallback((region: string | null) => {
+    pickRegion(region)
+    listRef.current?.focus({ preventScroll: true })
+    listRef.current?.scrollIntoView({ block: "start" })
+  }, [pickRegion])
 
   useEffect(() => {
     if (!config.show_groups && filters.group !== null) {
       setFilters((f) => ({ ...f, group: null }))
       return
     }
-    if (nodes && config.show_groups && (view.group !== filters.group || view.region !== filters.region)) {
+    if (open === null && nodes && config.show_groups && (view.group !== filters.group || view.region !== filters.region)) {
       setFilters({ ...filters, group: view.group, region: view.region })
     }
-  }, [nodes, config.show_groups, view.group, view.region, filters])
+  }, [open, nodes, config.show_groups, view.group, view.region, filters])
 
   useEffect(() => syncTitle(selected?.name, primaryConfig?.site_title), [selected?.name, primaryConfig?.site_title])
 
@@ -572,14 +439,6 @@ export default function App() {
     resumeWs()
   }
 
-  if (configLoading) {
-    return (
-      <div className="relative isolate grid min-h-svh place-items-center p-6 text-sm text-muted-foreground">
-        <span>{t("加载中…")}</span>
-      </div>
-    )
-  }
-
   if (configError && !primaryConfig) {
     return (
       <div className="relative isolate grid min-h-svh place-items-center p-6">
@@ -597,6 +456,7 @@ export default function App() {
   return (
     <PingConfig value={pingSettings}>
       <div className="flex min-h-svh flex-col">
+        {configLoading && <span role="status" className="sr-only">{t("加载中…")}</span>}
         <TipLayer />
         <WsTimeoutModal
           open={wsTimedOut}
@@ -682,11 +542,11 @@ export default function App() {
             </div>
           )}
 
-          {canFetchServers && (
+          {(configLoading || canFetchServers) && (
             open !== null ? (
-              selected ? <NodeHead key={lang} node={selected} onBack={() => go(null)} /> : <div className="h-28" />
+              (selected || (!nodes && !error)) && <NodeHead key={lang} node={selected} onBack={() => go(null)} />
             ) : !nodes ? (
-              <div className="h-[22rem]" />
+              !error && <HeroFrame summary={config.show_summary} globe={config.show_globe && !stacked} cost={config.show_price && config.show_cost} />
             ) : (
               <Hero
                 key={lang}
@@ -730,12 +590,14 @@ export default function App() {
 
               {open !== null ? (
                 !nodes ? (
-                  <Skeleton className="h-96" />
+                  <Card className="flex-col bg-card p-4 sm:p-6">
+                    <DetailFrame tab={detailTab} allowLongHistory={authorized} />
+                  </Card>
                 ) : selected ? (
                   <Card className="flex-col bg-card p-4 sm:p-6">
                     <Detail
                       node={selected}
-                      allowLongHistory={authorized}
+                      allowLongHistory={Boolean(selected.siteConfig?.authorization)}
                       price={config.show_price}
                       rates={rates}
                       primary={primary}
@@ -754,11 +616,7 @@ export default function App() {
                   </div>
                 )
               ) : !nodes ? (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {[0, 1, 2, 3].map((i) => (
-                    <Skeleton key={i} className="h-72" />
-                  ))}
-                </div>
+                <ListFrame view={layout} regions={config.show_globe && stacked} toolbar={config.show_toolbar} ping={config.show_ping} price={config.show_price} />
               ) : (
                 <>
                   {splitRegions && <Regions nodes={view.inGroup} selected={view.region} onPick={pickRegion} globe={false} />}
@@ -788,11 +646,7 @@ export default function App() {
                       nodes={view.inGroup}
                       selected={view.region}
                       chips={false}
-                      onPick={(region) => {
-                        pickRegion(region)
-                        listRef.current?.focus({ preventScroll: true })
-                        listRef.current?.scrollIntoView({ block: "start" })
-                      }}
+                      onPick={pickFromGlobe}
                     />
                   )}
                 </>

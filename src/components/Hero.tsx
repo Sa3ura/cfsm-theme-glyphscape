@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react"
 import { InIcon, OutIcon } from "@/components/icons"
 import { HeroWake } from "@/components/HeroWake"
+import { heroLayout } from "@/components/HomeFrame"
 
 import { Regions } from "@/components/Regions"
 import { throughput, type Node } from "@/lib/api"
@@ -231,12 +232,11 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: Nod
   }), rates)
   const showRemaining = left.count > 0
   const grid = columns(Number(showTraffic) + Number(showExpiry) + Number(showCost) + Number(showRemaining), showTraffic)
-  const next = expiring
-    .flatMap((n) => {
-      const days = daysLeft(n)
-      return days === null ? [] : [{ node: n, days }]
-    })
-    .sort((a, b) => a.days - b.days)[0]
+  let next: { node: Node; days: number } | undefined
+  for (const node of expiring) {
+    const days = daysLeft(node)
+    if (days !== null && (!next || days < next.days)) next = { node, days }
+  }
 
   const spent = inOrder({ cny: spend.cny, usd: spend.usd, primary })
   const kept = inOrder({ cny: left.cny, usd: left.usd, primary })
@@ -380,10 +380,7 @@ export const Hero = memo(function Hero({ nodes, scope, region, onRegion, onOpen,
       aria-label={t("概览")}
       data-scene-overview=""
       data-no-globe={showGlobe ? undefined : ""}
-      className={cn(
-        "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-3 px-4 pt-4 pb-8 max-sm:pt-2 max-sm:pb-4 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:pb-16 [.tall-scene_&]:min-[30rem]:pb-20 [.tall-scene_&]:sm:pb-28 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-32",
-        summary && showGlobe && "lg:grid-cols-[minmax(0,1fr)_auto]",
-      )}
+      className={heroLayout(summary, showGlobe)}
     >
       {summary && <Overview nodes={nodes} cost={cost} rates={rates} primary={primary} peak={peak} onOpen={onOpen} onPrefetch={onPrefetch} />}
       {showGlobe && <Regions nodes={scope} selected={region} onPick={onRegion} />}

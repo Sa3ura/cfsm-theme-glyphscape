@@ -3,6 +3,7 @@ import { BackIcon, InIcon, OutIcon } from "@/components/icons"
 
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Flag, hasFlag } from "@/components/Flag"
 import { CardPing, type OpenNode } from "@/components/CardPing"
 import { LedgerLine, LedgerMeter } from "@/components/Ledger"
@@ -16,6 +17,7 @@ import { bytes, cycle, money, nextTrafficReset, osName, rate, seenAt, sinceSeen,
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
 import { readings } from "@/lib/ledger"
+import { getNodeHeight } from "@/lib/listPosition"
 import { daysLeft, deployed, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { osIconFile } from "@/lib/osIcon"
 import { openInNewTab } from "@/lib/route"
@@ -256,6 +258,7 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
     [resetDays, resetDate],
   )
   const ready = deployed(node)
+  const height = getNodeHeight(node.id, "cards")
   const offline = !node.online && ready
   const status = statusOf(node)
 
@@ -266,6 +269,9 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
       // A middle press would otherwise start the browser's autoscroll.
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       data-node={node.id}
+      // Intrinsic sizes describe the content box. The measured card includes
+      // p-4 above and below, plus its two one-pixel borders.
+      style={height ? { containIntrinsicBlockSize: `auto calc(${height}px - 2rem - 2px)` } : undefined}
       className={cn(
         "@container min-w-0 cursor-pointer flex-col p-4 max-[350px]:px-2.5 transition-colors outline-none hover:border-ring",
         "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
@@ -337,12 +343,25 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
   )
 })
 
-export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
+export function NodeHead({ node, onBack }: { node?: Node; onBack: () => void }) {
   return (
     <section data-frame="node" data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="relative mx-auto w-full max-w-[1320px] px-4 pt-2 pb-8 sm:px-6 sm:pb-10 lg:pt-4 lg:pb-12 [.tall-scene_&]:pb-15 [.tall-scene_&]:sm:pb-16 [.tall-scene_&]:lg:pb-20">
       <button type="button" onClick={onBack} className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground sm:mb-5 sm:min-h-0">
         <BackIcon className="size-4" /> {t("全部节点")}
       </button>
+      {node ? <NodeHeading node={node} /> : (
+        <div aria-busy="true">
+          <Skeleton className="h-8 w-2/3 sm:h-10 sm:w-80" />
+          <Skeleton className="mt-3 h-5 w-36" />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function NodeHeading({ node }: { node: Node }) {
+  return (
+    <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-start gap-3">
           {node.country && (
@@ -377,6 +396,6 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
           ))}
         </div>
       )}
-    </section>
+    </>
   )
 }

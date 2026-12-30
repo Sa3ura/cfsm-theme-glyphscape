@@ -216,6 +216,146 @@ describe("NodeDetail latency fact", () => {
     }
   })
 
+  function historyPage() {
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = dom.createRoot(host)
+    const render = (over: Partial<Server>, authorization = false) => root.render(
+      <detail.NodeDetail
+        node={adapter.serverToNode({ ...server, ...over }, { authorization })}
+        allowLongHistory={false} price primary="CNY" turnstileEnabled={false}
+        rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }}
+        onUnauthorized={() => {}} onForbidden={() => {}}
+      />,
+    )
+    return { host, render, done: () => act(() => { root.unmount(); host.remove() }) }
+  }
+
+  it("shares loaded ranges between tabs immediately and retries only the failed range", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    const empty = { data: [], status: 200, baseUrl: "" }
+    const fetchHistory = vi.mocked(fetchServerHistory).mockReset()
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ error: "unavailable", status: 503, baseUrl: "" })
+      .mockResolvedValueOnce(empty)
+    const { host, render, done } = historyPage()
+    const click = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!.click()
+    try {
+      await act(async () => render({ last_updated: Date.now() - 3600000 }))
+      await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+      act(() => click("#node-tab-latency"))
+      expect.soft(host.querySelector('[role="tabpanel"]')?.textContent).toContain("这段时间没有延迟数据")
+      await act(async () => click('[role="group"] button:nth-child(2)'))
+      await act(async () => click('[role="alert"] button'))
+      await act(async () => click("#node-tab-resources"))
+      expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("这段时间没有历史数据")
+      expect(fetchHistory.mock.calls.map((args) => args[1])).toEqual([0.167, 0.5, 0.5])
+    } finally {
+      done()
+    }
+  })
+
+  it("keeps the chosen range on a direct node switch and reuses only recent same-site reads on back", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    const fetchHistory = vi.mocked(fetchServerHistory).mockReset().mockResolvedValue({ data: [], status: 200, baseUrl: "" })
+    const { host, render, done } = historyPage()
+    const selected = () => host.querySelector('[role="group"] [aria-pressed="true"]')?.textContent
+    vi.useFakeTimers()
+    try {
+      await act(async () => render({ id: "1" }))
+      await act(async () => host.querySelector<HTMLButtonElement>('[role="group"] button:nth-child(2)')!.click())
+      expect(selected()).toBe("30 分钟")
+      await act(async () => render({ id: "2" }))
+      expect(selected()).toBe("30 分钟")
+      await act(async () => render({ id: "1" }))
+      expect(selected()).toBe("30 分钟")
+      expect(fetchHistory.mock.calls.map(args => args.slice(0, 2))).toEqual([["1", 0.167], ["1", 0.5], ["2", 0.5]])
+      await act(async () => vi.advanceTimersByTimeAsync(61_000))
+      await act(async () => render({ id: "2" }))
+      expect(fetchHistory.mock.calls.at(-1)?.slice(0, 2)).toEqual(["2", 0.5])
+      expect(fetchHistory).toHaveBeenCalledTimes(4)
+      await act(async () => render({ id: "2" }, true))
+      expect(fetchHistory.mock.calls.at(-1)?.slice(0, 2)).toEqual(["2", 0.167])
+    } finally {
+      done()
+      vi.useRealTimers()
+      fetchHistory.mockReset()
+    }
+  })
+
+  it("shares a pending read on a quick return, isolates its result and evicts the least recent node", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    let finish!: (result: Awaited<ReturnType<typeof fetchServerHistory>>) => void
+    const fetchHistory = vi.mocked(fetchServerHistory).mockReset()
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValue({ data: [], status: 200, baseUrl: "" })
+    const { host, render, done } = historyPage()
+    const visit = (id: string) => act(async () => render({ id, last_updated: Date.now() - 3600000 }))
+    try {
+      await visit("1")
+      await visit("2")
+      await visit("1")
+      expect(fetchHistory).toHaveBeenCalledTimes(2)
+      await visit("3")
+      await act(async () => finish({ error: "node 1 only", status: 503, baseUrl: "" }))
+      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+      expect(host.textContent).not.toContain("node 1 only")
+      expect(host.textContent).toContain("这段时间没有历史数据")
+      await visit("2")
+      expect(fetchHistory.mock.calls.map(args => args[0])).toEqual(["1", "2", "3", "2"])
+    } finally {
+      done()
+      fetchHistory.mockReset()
+    }
+  })
+
+  it("discards late responses and cached data when the role or site changes for the same raw id", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    let finish!: (result: Awaited<ReturnType<typeof fetchServerHistory>>) => void
+    const fetchHistory = vi.mocked(fetchServerHistory).mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce({ error: "visitor A", status: 503, baseUrl: "A" })
+      .mockResolvedValueOnce({ error: "visitor B", status: 503, baseUrl: "B" })
+    const { host, render, done } = historyPage()
+    try {
+      await act(async () => render({ _apiBase: "A" }, true))
+      await act(async () => render({ _apiBase: "A" }))
+      await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+      expect(host.textContent).toContain("visitor A")
+      await act(async () => render({ _apiBase: "B" }))
+      await act(async () => finish({ error: "admin A", status: 503, baseUrl: "A" }))
+      await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+      expect(host.textContent).toContain("visitor B")
+      expect(host.textContent).not.toMatch(/visitor A|admin A/)
+      expect(fetchHistory.mock.calls.map((args) => args[2])).toEqual(["A", "A", "B"])
+    } finally {
+      done()
+    }
+  })
+
+  it("finishes the last resource panel even if updates arrive between all drawing stages", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    vi.useFakeTimers()
+    const start = Date.now()
+    const fetchHistory = vi.mocked(fetchServerHistory).mockReset().mockResolvedValueOnce({
+      data: [{ timestamp: start - 60_000, cpu: 1, tcp_conn: 12 }], status: 200, baseUrl: "",
+    })
+    const { host, render, done } = historyPage()
+    try {
+      await act(async () => render({ timestamp: start, last_updated: start }))
+      for (let i = 1; i <= 15; i++) {
+        await act(async () => vi.advanceTimersByTimeAsync(20))
+        const time = start + i * 1_000
+        await act(async () => render({ timestamp: time, last_updated: time, cpu: i }))
+      }
+      expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("连接与进程")
+      expect(fetchHistory).toHaveBeenCalledOnce()
+    } finally {
+      done()
+      vi.useRealTimers()
+    }
+  })
+
   it("shows admins the value without revealing hidden dates or days", () => {
     const { host, done } = mountDetail({ expire_date: "2099-12-01", sysConfig: { show_expire: false } }, true, true)
     expect(host.textContent).toContain("剩余价值")

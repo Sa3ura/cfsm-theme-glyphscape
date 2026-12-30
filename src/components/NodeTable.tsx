@@ -10,6 +10,7 @@ import { convert, type Rates } from "@/lib/cost"
 import { canSort, HOT, TRAFFIC_WARN, type SortKey } from "@/lib/filter"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficResetLabel, nextTrafficReset, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { getNodeHeight } from "@/lib/listPosition"
 import { daysLeft, deployed, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { openInNewTab } from "@/lib/route"
 import { trouble } from "@/lib/trouble"
@@ -151,10 +152,12 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
   const showExpire = n.sysConfig?.show_expire !== false
   const showTraffic = showsTraffic(n)
   const expiry = showExpire ? trouble(n).find(({ kind }) => kind === "expiring") : undefined
+  const height = getNodeHeight(n.id, "table")
   return (
     <div
       role="row"
       data-node={n.id}
+      style={height ? { containIntrinsicBlockSize: `auto calc(${height}px - 1.5rem - var(--row-border, 1px))` } : undefined}
       tabIndex={-1}
       onClick={(e) => openInNewTab(e, n.id) || onOpen(n.id)}
       onAuxClick={(e) => openInNewTab(e, n.id)}
@@ -171,7 +174,7 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
         "node-table-row cursor-pointer border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/50",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         "has-[a:focus-visible]:bg-secondary/50 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset",
-        "[content-visibility:auto]",
+        "[content-visibility:auto] last:[--row-border:0px]",
         !n.online && "text-muted-foreground",
       )}
     >

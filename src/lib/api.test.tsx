@@ -6,6 +6,7 @@ import { buildNodeProbeLines, trafficPaths } from '@/components/CardPing'
 import type { Server } from '@/types/cfsm'
 import { evenGrain, nodeThroughput, reuseNodes, sample, speedHistory, throughput, useCfsmNodes, type Node } from './api'
 import { ONLINE_THRESHOLD_MS, serverToNode } from './cfsmAdapter'
+import * as adapter from './cfsmAdapter'
 import * as cfsmApi from './cfsmApi'
 import { CfsmWsManager, mergeServerMetrics } from './cfsmWs'
 import { rate } from './format'
@@ -55,12 +56,12 @@ function delayedPage(first: Partial<Server> = {}) {
     onAuthError: vi.fn(), onTurnstileError: vi.fn(), onWsTimeout: vi.fn(),
   }
   let view!: ReturnType<typeof useCfsmNodes>
-  function Page({ id }: { id: string | null }) {
-    view = useCfsmNodes({ ...params, openNodeId: id })
+  function Page({ id, ready }: { id: string | null; ready: boolean }) {
+    view = useCfsmNodes({ ...params, ready, openNodeId: id })
     return null
   }
   const root = createRoot(document.createElement('div'))
-  const visit = (id: string | null) => act(async () => root.render(<Page id={id} />))
+  const visit = (id: string | null, ready = true) => act(async () => root.render(<Page id={id} ready={ready} />))
   const tick = () => act(() => vi.advanceTimersByTime(1000))
   const state = vi.spyOn(document, 'visibilityState', 'get')
   const visibility = (value: DocumentVisibilityState) => {
@@ -77,6 +78,74 @@ function delayedPage(first: Partial<Server> = {}) {
     get view() { return view },
   }
 }
+
+it('drops admin samples, probe windows and outstanding reads when the auth gate closes', async () => {
+  const page = delayedPage({
+    name: 'private', net_in_speed: 1234, sysConfig: { long_history_points: 360 },
+    ping: [{ ts: Date.now(), ct: 77 }],
+  })
+  try {
+    await page.visit(null, false)
+    expect(page.load).not.toHaveBeenCalled()
+    await page.visit(null)
+    expect(nodeThroughput('a').at(-1)?.rx).toBe(1234)
+    await page.visit('a')
+    const stale = page.delayed()
+    const pending = page.view.reloadNow()
+    await page.visit(null, false)
+    expect(page.view.nodes).toBeNull()
+    expect(speedHistory).toHaveLength(0)
+    expect(page.sockets.at(-1)?.readyState).toBe(3)
+
+    const guest = page.delayed({ servers: [{ id: 'a', name: 'public', last_updated: Date.now(), net_in_speed: 7 } as Server], perBase: [] })
+    await page.visit(null)
+    expect(page.view.nodes).toBeNull()
+    await act(async () => guest())
+    await act(async () => {
+      page.detail()
+      stale()
+      await pending
+    })
+    expect(page.view.nodes).toHaveLength(1)
+    expect(page.view.nodes![0]).toMatchObject({ name: 'public', metrics: { net_rx: 7 } })
+    expect(page.view.nodes![0].cfsmPing).toBeUndefined()
+    expect(page.view.nodes![0].sysConfig).toBeUndefined()
+    expect(nodeThroughput('a').map(p => p.rx)).toEqual([7])
+    expect(page.history).not.toHaveBeenCalled()
+  } finally {
+    page.done()
+  }
+})
+
+it('restores detail metadata only after the new viewer’s roster arrives, without replaying revoked data', async () => {
+  const page = delayedPage()
+  const reads = vi.mocked(cfsmApi.fetchServerDetail)
+  try {
+    await page.visit(null)
+    await page.visit('a')
+    await page.visit('a', false)
+    const fresh = { ...page.servers[0], _apiBase: 'https://new.example' }
+    const release = page.delayed({ servers: [fresh], perBase: [] })
+    reads.mockResolvedValueOnce({
+      data: { ...fresh, cpu_info: 'new', sysConfig: { long_history_points: 720 } },
+      baseUrl: fresh._apiBase, status: 200,
+    })
+    await page.visit('a')
+    expect(page.view.nodes).toBeNull()
+    expect(reads).toHaveBeenCalledOnce()
+    await act(async () => release())
+    await act(async () => page.detail({ ...page.servers[0], cpu_info: 'private' }))
+    page.sockets.at(-1)!.update('a', { cpu: 81 })
+    page.tick()
+    expect(reads.mock.calls.map(args => args.slice(0, 2))).toEqual([['a', ''], ['a', fresh._apiBase]])
+    expect(page.view.nodes![0].cfsmServer).toMatchObject({
+      cpu_info: 'new', cpu: 81, sysConfig: { long_history_points: 720 },
+    })
+    expect(page.history).not.toHaveBeenCalled()
+  } finally {
+    page.done()
+  }
+})
 
 it('ignores stale route snapshots and keeps intervening live fields across delayed REST responses', async () => {
   const page = delayedPage()
@@ -520,6 +589,38 @@ it('reuses unchanged derived fields but publishes every real change and minute r
   expect(reuse(serverToNode(raw)).metrics?.uptime).toBe(120)
   now.mockReturnValue(start + ONLINE_THRESHOLD_MS)
   expect(reuse(serverToNode(raw)).online).toBe(false)
+})
+
+it('skips mapping untouched WS peers only until their next uptime or online transition', async () => {
+  const page = delayedPage()
+  const map = vi.spyOn(adapter, 'serverToNode')
+  try {
+    page.servers[0].boot_time = String(Date.now() - 58_000)
+    await page.visit(null)
+    const original = page.view.nodes![0]
+    const push = () => {
+      map.mockClear()
+      page.sockets.at(-1)!.update('b', { cpu: 42 })
+      page.tick()
+    }
+    push()
+    expect(map.mock.calls.map(([s]) => s.id)).toEqual(['b'])
+    expect(page.view.nodes![0]).toBe(original)
+    expect(page.view.nodes![1].metrics?.cpu).toBe(42)
+    push()
+    expect(page.view.nodes![0].metrics?.uptime).toBe(60)
+    vi.setSystemTime(Date.now() + ONLINE_THRESHOLD_MS)
+    push()
+    expect(page.view.nodes![0].online).toBe(false)
+    expect(page.view.nodes![1].online).toBe(true)
+    page.sockets.at(-1)!.update('a', { cpu: 0, net_in_speed: 0, net_out_speed: 5 })
+    page.tick()
+    expect(page.view.nodes![0]).toMatchObject({ online: true, metrics: { cpu: 0, net_rx: 0, net_tx: 5 } })
+    expect(page.load).toHaveBeenCalledTimes(1)
+    expect(page.history).not.toHaveBeenCalled()
+  } finally {
+    page.done()
+  }
 })
 
 it('retires old roster IDs without forgetting nodes that are merely offline', () => {

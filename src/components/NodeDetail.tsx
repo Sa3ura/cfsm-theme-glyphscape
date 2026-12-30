@@ -1,10 +1,9 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react"
+import { startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
-import { Skeleton } from "@/components/ui/skeleton"
-import { readings } from "@/lib/ledger"
+import { LATENCY_HEIGHT, LatencyFrame, LiveOverview, ResourceSkeleton, TABS } from "@/components/DetailFrame"
 import { daysLeft, deployed, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { LatencyChart, type PingRow } from "@/components/detail/LatencyChart"
-import { ResourceCharts, ResourceSkeleton } from "@/components/detail/ResourceCharts"
+import { ResourceCharts } from "@/components/detail/ResourceCharts"
 import {
   CHART_MARGIN, isDense, PALETTE, pct, Placeholder, RING, Swatch, axisWidth, binaryAxis, useNarrow,
 } from "@/components/detail/chart"
@@ -19,23 +18,21 @@ import { UnlockTable } from "@/components/UnlockBadges"
 import { convert, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair, nextTrafficReset, trafficResetLabel,
-  rate, reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
+  reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
 } from "@/lib/format"
 
-const TABS = [
-  { key: "resources", label: tk("资源") },
-  { key: "latency", label: tk("网络延迟") },
-] as const
 type TabKey = (typeof TABS)[number]["key"]
 
-type Loaded = { nodeId: string; hours: number; attempt: number; history: MappedHistory; failed: string; at: number }
+type Loaded = { hours: number; attempt: number; history: MappedHistory; failed: string }
+type Selection = { hours: number; previous?: number }
+type HistoryRead = { attempt: number; started: number; result: Promise<MappedHistory | string> }
+const HISTORY_REVISIT_MS = 60_000
 
 const EMPTY: MappedHistory = { metrics: [], ping: [], probes: {}, rows: [] }
 
 const UPTIME_SLICES = 96
 const UPTIME_SLICES_NARROW = 48
 const EMPTY_HEIGHT = "min-h-[clamp(10rem,22svh,13.75rem)] py-4 [overflow-wrap:anywhere]"
-const LATENCY_HEIGHT = "h-[clamp(18rem,45svh,28rem)]"
 
 function windowOf(last: number | undefined, hours: number, offlineSeconds: number): [number, number] {
   const end = last === undefined ? 0 : last + offlineSeconds * 1_000
@@ -102,47 +99,9 @@ function Facts({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-function LiveOverview({ node, metrics }: { node: Node; metrics: NonNullable<Node["metrics"]> }) {
-  return (
-    <dl aria-label={t("概览")} className="tnum grid grid-cols-2 gap-x-5 gap-y-4 pb-1 sm:grid-cols-4 sm:gap-x-8">
-      {readings(node).slice(0, 3).map((r) => (
-        <div key={r.metric} className="min-w-0" data-tip={r.hint}>
-          <dt className="text-xs text-muted-foreground">{r.label}</dt>
-          <dd className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <span className="text-lg font-medium tracking-tight sm:text-xl">{r.value}</span>
-            <span className="text-xs text-muted-foreground">{r.total}</span>
-          </dd>
-          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
-            <div className={`h-full rounded-full ${r.tone === "hot" ? "bg-hot" : "bg-foreground/70"}`}
-              style={{ width: `${Math.min(100, Math.max(0, r.pct ?? 0))}%` }} />
-          </div>
-        </div>
-      ))}
-      <div className="min-w-0">
-        <dt className="text-xs text-muted-foreground">{t("实时速率")}</dt>
-        <dd className="mt-1 flex flex-wrap gap-x-4 text-xs font-medium sm:text-sm">
-          <span className="whitespace-nowrap"><span className="text-rx">↓</span> {rate(metrics.net_rx)}</span>
-          <span className="whitespace-nowrap"><span className="text-tx">↑</span> {rate(metrics.net_tx)}</span>
-        </dd>
-      </div>
-    </dl>
-  )
-}
-
 const RESOURCE_KEYS = ["cpu", "mem_used", "swap_used", "net_rx", "net_tx", "disk_used", "tcp", "udp", "procs"] as const
 
-export function NodeDetail({
-  node,
-  allowLongHistory,
-  price,
-  rates,
-  primary,
-  turnstileEnabled,
-  onUnauthorized,
-  onForbidden,
-  tab: controlledTab,
-  onTab
-}: {
+type DetailProps = {
   node: Node
   allowLongHistory: boolean
   price: boolean
@@ -153,6 +112,44 @@ export function NodeDetail({
   onForbidden: (baseUrl: string) => void
   tab?: TabKey
   onTab?: (tab: TabKey) => void
+}
+
+// Only a direct detail-to-detail visit within the same access scope can
+// share range choices and recent reads. Leaving detail drops the entire session.
+export function NodeDetail(props: DetailProps) {
+  const { node, allowLongHistory, turnstileEnabled } = props
+  const scope = JSON.stringify([node.apiBase, !!node.siteConfig?.authorization, allowLongHistory, turnstileEnabled])
+  return <DetailSession key={scope} {...props} />
+}
+
+function DetailSession(props: DetailProps) {
+  const nodeKey = JSON.stringify([props.node.rawId, props.node.id])
+  const [picked, setPicked] = useState<Record<TabKey, Selection>>({ resources: { hours: 0.167 }, latency: { hours: 0.167 } })
+  const [recent] = useState(() => new Map<string, Map<number, HistoryRead>>())
+  // Keep live samples, chart state and pending callbacks local to each mount.
+  return <DetailBody key={nodeKey} {...props} nodeKey={nodeKey} recent={recent} picked={picked} setPicked={setPicked} />
+}
+
+function DetailBody({
+  nodeKey,
+  recent,
+  picked,
+  setPicked,
+  node,
+  allowLongHistory,
+  price,
+  rates,
+  primary,
+  turnstileEnabled,
+  onUnauthorized,
+  onForbidden,
+  tab: controlledTab,
+  onTab
+}: DetailProps & {
+  nodeKey: string
+  recent: Map<string, Map<number, HistoryRead>>
+  picked: Record<TabKey, Selection>
+  setPicked: React.Dispatch<React.SetStateAction<Record<TabKey, Selection>>>
 }) {
   const ranges = useMemo(() => cfsmWindows(allowLongHistory), [allowLongHistory])
   const [localTab, setLocalTab] = useState<TabKey>(controlledTab ?? "resources")
@@ -176,19 +173,31 @@ export function NodeDetail({
     return () => cancelAnimationFrame(id)
   }, [])
 
-  // Default window 0.167 hours (10m) per theme-develop.md
-  const [picked, setPicked] = useState({ resources: 0.167, latency: 0.167 })
-  const rawHours = picked[tab]
-  const hours = ranges.some((r) => r.hours === rawHours) ? rawHours : 0.167
+  const { hours, previous } = picked[tab]
 
   const [smooth, setSmooth] = useState(false)
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
   useEffect(() => setHiddenProbes((ids) => ids.length ? [] : ids), [node.id, pingSettings.probes, pingSettings.show])
-  const cache = useRef<Partial<Record<TabKey, Loaded>>>({})
-  const requests = useRef(new Map<string, Promise<MappedHistory | string>>())
-  const [loaded, setLoaded] = useState<Partial<Record<TabKey, Loaded>>>({})
-  const [attempt, setAttempt] = useState(0)
-  const [, startDrawing] = useTransition()
+  // Each response contains both series. One entry per allowed range, including
+  // failures. Retrying replaces only that slot and never invalidates other ranges.
+  // At most the current and previous node. Check freshness only on entry,
+  // never refetch a mounted chart on a timer or in response to a live push.
+  const [requests] = useState(() => {
+    const reads = new Map<number, HistoryRead>()
+    const cutoff = Date.now() - HISTORY_REVISIT_MS
+    recent.get(nodeKey)?.forEach((read, range) => {
+      if (read.started > cutoff) reads.set(range, { ...read, attempt: 0 })
+    })
+    return reads
+  })
+  useLayoutEffect(() => {
+    recent.delete(nodeKey)
+    recent.set(nodeKey, requests)
+    if (recent.size > 2) recent.delete(recent.keys().next().value!)
+  }, [nodeKey, recent, requests])
+  const [loaded, setLoaded] = useState<Partial<Record<number, Loaded>>>({})
+  const [attempts, setAttempts] = useState<Record<number, number>>({})
+  const attempt = attempts[hours] ?? 0
   const narrow = useNarrow()
 
   // Every push since the page opened, so the ranges up to an hour move on with the
@@ -200,8 +209,9 @@ export function NodeDetail({
     setTail({ node, samples: addSample(kept, liveSample(node)) })
   }
 
-  const entry = loaded[tab]
-  const current = entry?.nodeId === node.id ? entry : undefined
+  const entry = loaded[hours]
+  const prior = previous !== undefined ? loaded[previous] : undefined
+  const current = entry ?? (prior?.failed ? undefined : prior)
   const shownHours = current?.hours ?? hours
   const failed = current?.failed ?? ""
   const history = current?.history ?? null
@@ -232,29 +242,11 @@ export function NodeDetail({
 
   // Fetch /api/history/all only on open, range switch, or retry — never on a timer.
   useEffect(() => {
+    if (entry?.attempt === attempt) return
     let active = true
-    const cached = cache.current[tab]
-    if (cached && cached.nodeId === node.id && cached.hours === hours && cached.attempt === attempt) {
-      return
-    }
-
-    const settle = (history: MappedHistory, failMsg = "") => {
-      if (!active) return
-      const next = {
-        ...cache.current,
-        [tab]: { nodeId: node.id, hours, attempt, history, failed: failMsg, at: Date.now() },
-      }
-      cache.current = next
-      startDrawing(() => setLoaded(next))
-    }
-
-    // One response carries both tabs' series, so a request is shared by node, range
-    // and attempt: opening the other tab at the same range, or an effect re-run
-    // while it is in flight, reuses it instead of reading the history again.
-    const key = `${node.id}\0${hours}\0${attempt}`
-    let request = requests.current.get(key)
-    if (!request) {
-      request = fetchServerHistory(node.rawId, hours, node.apiBase, turnstileEnabled, {
+    let request = requests.get(hours)
+    if (!request || request.attempt !== attempt) {
+      const result = fetchServerHistory(node.rawId, hours, node.apiBase, turnstileEnabled, {
         onUnauthorized,
         onForbidden,
       })
@@ -264,16 +256,22 @@ export function NodeDetail({
             : mapHistoryToGlyphscape(res.data, node, node.siteConfig),
         )
         .catch((e: Error) => e.message || tk("网络异常"))
-      requests.current.set(key, request)
+      request = { attempt, result, started: Date.now() }
+      requests.set(hours, request)
     }
-    void request.then((result) => (typeof result === "string" ? settle(EMPTY, result) : settle(result)))
-
+    void request.result.then((result) => {
+      if (!active) return
+      const answer = typeof result === "string"
+        ? { hours, attempt, history: EMPTY, failed: result }
+        : { hours, attempt, history: result, failed: "" }
+      startTransition(() => setLoaded((all) => ({ ...all, [hours]: answer })))
+    })
     return () => {
       active = false
     }
-  }, [node.id, node.rawId, node.apiBase, hours, tab, attempt, turnstileEnabled, onUnauthorized, onForbidden])
+  }, [requests, entry, hours, attempt, node.rawId, node.apiBase, turnstileEnabled, onUnauthorized, onForbidden])
 
-  const shownKey = current ? `${tab}:${current.nodeId}:${current.hours}:${current.attempt}` : ""
+  const shownKey = current ? `${tab}:${current.hours}:${current.attempt}` : ""
   const [painted, setPainted] = useState("")
   useEffect(() => {
     if (!shownKey) return
@@ -602,7 +600,7 @@ export function NodeDetail({
                 key={r.hours}
                 type="button"
                 aria-pressed={hours === r.hours}
-                onClick={() => setPicked((all) => ({ ...all, [tab]: r.hours }))}
+                onClick={() => setPicked((all) => ({ ...all, [tab]: { hours: r.hours, previous: current?.hours } }))}
                 className={`inline-flex min-h-8 items-center justify-center rounded-full px-2.5 text-xs whitespace-nowrap transition-colors sm:min-h-6 ${RING} ${
                   hours === r.hours
                     ? "bg-muted text-foreground ring-1 ring-border"
@@ -649,10 +647,7 @@ export function NodeDetail({
         <div ref={content}>
           {!data || !chartsMounted ? (
             tab === "latency" ? (
-              <div className="space-y-3" aria-busy>
-                <Skeleton className={`${LATENCY_HEIGHT} w-full`} />
-                <Skeleton className="mx-auto h-7 w-64 max-w-full" />
-              </div>
+              <LatencyFrame node={node} />
             ) : (
               <ResourceSkeleton />
             )
@@ -664,7 +659,8 @@ export function NodeDetail({
                   <button
                     type="button"
                     className={`rounded-md border px-2.5 py-1 text-xs text-foreground hover:bg-muted ${RING}`}
-                    onClick={() => setAttempt((n) => n + 1)}
+                    disabled={stale}
+                    onClick={() => setAttempts((all) => ({ ...all, [hours]: attempt + 1 }))}
                   >
                     {t("重试")}
                   </button>

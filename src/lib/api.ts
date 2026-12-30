@@ -11,7 +11,7 @@ import type {
 import type { SiteConfigEntry } from './cfsmApi'
 import { fetchAllServers, fetchServerDetail } from './cfsmApi'
 import { CfsmWsManager, LIVE_WINDOW_LIMIT, mergeServerMetrics, preserveLiveLatencyWindow, replayProbePoints } from './cfsmWs'
-import { isServerOnline, serverToNode } from './cfsmAdapter'
+import { computeUptimeSeconds, isServerOnline, serverToNode } from './cfsmAdapter'
 import { tk } from './i18n'
 import type { RouteEntry } from './routeType'
 import type { UnlockInfo } from './unlock'
@@ -262,10 +262,15 @@ function same(a: unknown, b: unknown, depth: number): boolean {
   return keys.every((k) => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], depth - 1))
 }
 
+// Online badges display whole minutes, including the transition from no uptime.
+function sameUptime(a: number, b: number) {
+  return !!a === !!b && Math.floor(a / 60) === Math.floor(b / 60)
+}
+
 export function reuseNodes(previous: Map<string, Node>, next: Node[]): Node[] {
   return next.map((node) => {
     const old = previous.get(node.id)
-    if (!old) return node
+    if (!old || old === node) return node
     // Only derived arrays of records and the load tuple need another level.
     // Never walk raw latency windows: a replacement is a new reading.
     const keys = Object.keys(node) as (keyof Node)[]
@@ -275,11 +280,9 @@ export function reuseNodes(previous: Map<string, Node>, next: Node[]): Node[] {
       if (key === 'cfsmPing' || key === 'cfsmLoss') return node
       if (key === 'last_seen_ago' && node.online && old.cfsmServer === node.cfsmServer) continue
       if (key === 'metrics' && node.metrics && old.metrics && node.online && old.cfsmServer === node.cfsmServer) {
-        // A different site may have pushed. Online badges display whole minutes,
-        // but the transition from no uptime to a running node must be visible.
         const a = old.metrics.uptime
         const b = node.metrics.uptime
-        if (!!a !== !!b || Math.floor(a / 60) !== Math.floor(b / 60)) return node
+        if (!sameUptime(a, b)) return node
         if (!same(old.metrics, a === b ? node.metrics : { ...node.metrics, uptime: a }, 2)) return node
         continue
       }
@@ -375,6 +378,9 @@ export function useCfsmNodes({
   lang
 }: UseCfsmNodesParams) {
   const [nodes, setNodes] = useState<Node[] | null>(null)
+  // After access is revoked the old roster can no longer identify a detail's
+  // site. Resume that read only after a successful snapshot for the new viewer.
+  const [awaitingRoster, setAwaitingRoster] = useState(false)
   /** A message key or the server's own text: render it through `t`. */
   const [error, setError] = useState<string | null>(null)
   /** A live socket the page wants is down (dropped, retrying, refused): what is shown may be stale. */
@@ -399,13 +405,22 @@ export function useCfsmNodes({
     configByBaseRef.current = m
   }, [sites])
 
-  const commitServers = useCallback((rawList: Server[], recordSpeed = true) => {
+  const commitServers = useCallback((rawList: Server[], mode: 'refresh' | 'batch' | 'remap' = 'refresh') => {
     serversRef.current = rawList
+    const previous = previousNodesRef.current
     const { rx, tx } = waiting.current
     let pendingOnline = false
     const mapped = rawList.map((s) => {
       // A site with no config must not inherit a different site's probe names.
       const cfg = s._apiBase ? configByBaseRef.current.get(s._apiBase) : primaryConfig
+      // Only WS batches preserve the exact raw object for untouched servers.
+      // Keep aging, translation, snapshot and masked-rate paths authoritative.
+      if (mode === 'batch') {
+        const old = previous.get(s._uid || s.id)
+        if (old?.cfsmServer === s && old.siteConfig === cfg && old.online &&
+            !rx.has(old.id) && !tx.has(old.id) && isServerOnline(s) &&
+            (!old.metrics || sameUptime(old.metrics.uptime, computeUptimeSeconds(s.boot_time)))) return old
+      }
       const node = serverToNode(s, cfg, cfg?.site_title)
       // Mask only the display model. CPU-only patches must preserve the raw
       // cache without reviving pre-visit rates, even after an offline stretch.
@@ -422,12 +437,11 @@ export function useCfsmNodes({
       }
       return node
     })
-    const previous = previousNodesRef.current
     const reused = reuseNodes(previous, mapped)
     previousNodesRef.current = new Map(reused.map((n) => [n.id, n]))
     // A translation-only remap can cross the offline threshold before the next
     // socket tick. Record that transition now, or the tick will see no change.
-    if (recordSpeed || reused.some((n) => previous.get(n.id)?.online !== n.online)) {
+    if (mode !== 'remap' || reused.some((n) => previous.get(n.id)?.online !== n.online)) {
       if (singleSubscription.current && reused.length > 1) {
         gapStart.current ??= Date.now()
       } else {
@@ -476,7 +490,7 @@ export function useCfsmNodes({
   useEffect(() => {
     if (mappedLang.current === lang) return
     mappedLang.current = lang
-    if (serversRef.current.length) commitServers(serversRef.current, false)
+    if (serversRef.current.length) commitServers(serversRef.current, 'remap')
   }, [lang, commitServers])
 
   const loadSnapshot = useCallback(async () => {
@@ -528,6 +542,7 @@ export function useCfsmNodes({
       for (const id of pending) if (!roster.has(id)) pending.delete(id)
     }
     commitServers(nextServers)
+    setAwaitingRoster(false)
     return nextServers
   }, [ready, primaryConfig, onAuthError, onTurnstileError, commitServers])
 
@@ -556,7 +571,7 @@ export function useCfsmNodes({
             const track = snapshotRead.current || detail ? recordWrites(id, snapshotRead.current, detail) : undefined
             return mergeServerMetrics(s, patch, receivedAt, track)
           })
-          if (changed) latest.current.commitServers(updated)
+          if (changed) latest.current.commitServers(updated, 'batch')
         },
         onTimeoutReached: () => {
           latest.current.onWsTimeout()
@@ -602,7 +617,7 @@ export function useCfsmNodes({
         if (s.net_in_speed != null) waiting.current.rx.add(s._uid || s.id)
         if (s.net_out_speed != null) waiting.current.tx.add(s._uid || s.id)
       }
-      latest.current.commitServers(list, false)
+      latest.current.commitServers(list, 'remap')
     }
     const grouped = new Map<string, string[]>()
     for (const s of list) {
@@ -633,8 +648,24 @@ export function useCfsmNodes({
     }
     singleSubscription.current = false
     if (!ready) {
+      if (!lastRun.current) return
+      // Access was revoked. The next snapshot may be for a different viewer,
+      // even if the site URL and every server id still match.
       lastRun.current = null
-      wsManagerRef.current?.stop()
+      stop()
+      wsManagerRef.current = null
+      detailRead.current = null
+      serversRef.current = []
+      previousNodesRef.current.clear()
+      waiting.current.rx.clear()
+      waiting.current.tx.clear()
+      gapStart.current = null
+      resumeAt.current = 0
+      speedHistory.length = 0
+      setAwaitingRoster(true)
+      setNodes(null)
+      setError(null)
+      setWsDown(false)
       return
     }
     const prev = lastRun.current
@@ -658,9 +689,9 @@ export function useCfsmNodes({
     }
   }, [ready, openNodeId, loadSnapshot, startWsForServers])
 
-  // If user opens a direct link #/server/<id> and it needs fresh server detail metadata, fetch /api/server once on route open
+  // One detail read per route or restored access, independent of WS renders.
   useEffect(() => {
-    if (!ready || !openNodeId) return
+    if (!ready || !openNodeId || awaitingRoster) return
     const existing = serversRef.current.find((s) => (s._uid || s.id) === openNodeId || s.id === openNodeId)
     if (!existing) return
     const id = existing._uid || existing.id
@@ -686,7 +717,7 @@ export function useCfsmNodes({
         if (!current || current.sysConfig?.long_history_points === points) return
         commitServers(serversRef.current.map(s => s === current
           ? { ...s, sysConfig: { ...s.sysConfig, long_history_points: points } }
-          : s), false)
+          : s), 'remap')
         return
       }
       const fields = live.get(id)
@@ -704,7 +735,7 @@ export function useCfsmNodes({
       cancelled = true
       if (detailRead.current === request) detailRead.current = null
     }
-  }, [ready, openNodeId, primaryConfig, onAuthError, onTurnstileError, commitServers])
+  }, [ready, openNodeId, awaitingRoster, primaryConfig, onAuthError, onTurnstileError, commitServers])
 
   const resumeWs = useCallback(() => {
     wsManagerRef.current?.resumeAfterTimeout()
@@ -727,5 +758,5 @@ export function useCfsmNodes({
     await reloadNow()
   }, [reloadNow])
 
-  return { nodes, error, wsDown, resumeWs, retryWs, reloadNow, retryLoad }
+  return { nodes: ready ? nodes : null, error, wsDown, resumeWs, retryWs, reloadNow, retryLoad }
 }

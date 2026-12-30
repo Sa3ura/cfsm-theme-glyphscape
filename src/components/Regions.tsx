@@ -1,7 +1,8 @@
-import { Component, lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Component, lazy, memo, Suspense, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { chunk, persist } from "@/lib/chunk"
 import { Flag } from "@/components/Flag"
+import { GlobeFrame } from "@/components/HomeFrame"
 import type { Marker } from "@/components/Globe"
 import type { Node } from "@/lib/api"
 import { countryName, placeOf } from "@/lib/countries"
@@ -11,8 +12,6 @@ import { t } from "@/lib/i18n"
 const globe = chunk(() => import("@/components/Globe").then((m) => m.Globe))
 const LazyGlobe = lazy(() => globe.load().then((Globe) => ({ default: Globe })))
 
-const GLOBE_BOX = "mx-auto aspect-square w-full max-w-[9.5rem] sm:max-w-[17rem] lg:max-w-[19rem]"
-
 class GlobeBoundary extends Component<React.ComponentProps<typeof LazyGlobe>> {
   state = { failed: false }
 
@@ -21,11 +20,17 @@ class GlobeBoundary extends Component<React.ComponentProps<typeof LazyGlobe>> {
   }
 
   private stop?: () => void
+  // Keep the element type that mounted the canvas. Switching from lazy to the
+  // resolved component on the next push would recreate the animation loop.
+  private Renderer = globe.ready() ?? LazyGlobe
 
   componentDidCatch() {
     // A rendering failure stays isolated. Only a missing module can be retried.
     if (!globe.ready()) {
-      this.stop = persist(globe, () => this.setState({ failed: false }), true)
+      this.stop = persist(globe, (part) => {
+        this.Renderer = part
+        this.setState({ failed: false })
+      }, true)
     }
   }
 
@@ -35,9 +40,9 @@ class GlobeBoundary extends Component<React.ComponentProps<typeof LazyGlobe>> {
 
   render() {
     if (this.state.failed) return null
-    const Globe = globe.ready() ?? LazyGlobe
+    const Globe = this.Renderer
     return (
-      <Suspense fallback={<div className={GLOBE_BOX} aria-hidden />}>
+      <Suspense fallback={<GlobeFrame />}>
         <Globe {...this.props} />
       </Suspense>
     )
@@ -50,14 +55,9 @@ const SHOWN = 8
 const NARROW = matchMedia("(max-width: 639px)")
 
 /** Below Tailwind's `sm`, where the chips sit in one scrolling row. */
-function useNarrow() {
-  return useSyncExternalStore(
-    (notify) => {
-      NARROW.addEventListener("change", notify)
-      return () => NARROW.removeEventListener("change", notify)
-    },
-    () => NARROW.matches,
-  )
+function subscribeNarrow(notify: () => void) {
+  NARROW.addEventListener("change", notify)
+  return () => NARROW.removeEventListener("change", notify)
 }
 
 /**
@@ -65,7 +65,7 @@ function useNarrow() {
  * nodes first. Either narrows the list to a country, and the same press again
  * lets go of it. The fish swim round it (`data-pond-avoid`).
  */
-export function Regions({ nodes, selected, onPick, globe = true, chips = true }: {
+export const Regions = memo(function Regions({ nodes, selected, onPick, globe = true, chips = true }: {
   nodes: Node[]
   selected: string | null
   onPick: (code: string | null) => void
@@ -73,17 +73,17 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
   chips?: boolean
 }) {
   const [all, setAll] = useState(false)
-  const phone = useNarrow()
+  const phone = useSyncExternalStore(subscribeNarrow, () => NARROW.matches)
   const chipsRef = useRef<HTMLDivElement>(null)
   const hintId = useId()
   const [overflowing, setOverflowing] = useState(false)
 
   const regions = useMemo(() => {
-    const by = new Map<string, { code: string; count: number; online: number }>()
+    const by = new Map<string, { code: string; count: number; online: number; apiBase: string }>()
     for (const n of nodes) {
       if (!n.country) continue
       const code = n.country.toUpperCase()
-      const region = by.get(code) ?? { code, count: 0, online: 0 }
+      const region = by.get(code) ?? { code, count: 0, online: 0, apiBase: n.apiBase }
       region.count++
       if (n.online) region.online++
       by.set(code, region)
@@ -142,7 +142,6 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
           {(phone ? regions : listed).map((r) => {
             const on = r.code === selected
             const name = countryName(r.code)
-            const regionApiBase = nodes.find((n) => (n.country ?? "").toUpperCase() === r.code)?.apiBase
             return (
               <button
                 key={r.code}
@@ -151,7 +150,7 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
                 onClick={() => onPick(on ? null : r.code)}
                 className={cn(chip, "shrink-0", on && "border-foreground/60 bg-secondary")}
               >
-                <Flag code={r.code} apiBase={regionApiBase} className="h-2.5 w-3.5 rounded-[2px]" />
+                <Flag code={r.code} apiBase={r.apiBase} className="h-2.5 w-3.5 rounded-[2px]" />
                 {name}
                 <span className="tnum text-muted-foreground">{r.count}</span>
               </button>
@@ -172,4 +171,11 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
       )}
     </div>
   )
-}
+}, (prev, next) => {
+  // A metrics-only update cannot change a chip, a flag source or a marker.
+  if (prev.selected !== next.selected || prev.onPick !== next.onPick || prev.globe !== next.globe || prev.chips !== next.chips) return false
+  return prev.nodes === next.nodes || (prev.nodes.length === next.nodes.length && prev.nodes.every((a, i) => {
+    const b = next.nodes[i]
+    return a.country === b.country && a.online === b.online && a.apiBase === b.apiBase
+  }))
+})
