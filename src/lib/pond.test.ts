@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 type Callback = () => void
 let resized: Callback[] = []
-let mutated: Callback[] = []
+type Changed = (records: Pick<MutationRecord, "type" | "target">[]) => void
+let mutated: Changed[] = []
 let seen: ((entries: { isIntersecting: boolean }[]) => void)[] = []
 
 class FakeResize {
@@ -14,7 +15,7 @@ class FakeResize {
   disconnect() {}
 }
 class FakeMutation {
-  constructor(cb: Callback) {
+  constructor(cb: Changed) {
     mutated.push(cb)
   }
   observe() {}
@@ -29,7 +30,8 @@ class FakeIntersection {
 }
 
 const resize = () => resized.forEach((cb) => cb())
-const mutate = () => mutated.forEach((cb) => cb())
+const mutate = (type: MutationRecord["type"] = "characterData", target: Node = document.body) =>
+  mutated.forEach((cb) => cb([{ type, target }]))
 const view = (isIntersecting: boolean) => seen.forEach((cb) => cb([{ isIntersecting }]))
 /** One display frame. */
 const frame = () => vi.advanceTimersByTime(16)
@@ -53,8 +55,78 @@ describe("followLayout", () => {
     vi.stubGlobal("IntersectionObserver", FakeIntersection)
   })
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it("measures a replaced header immediately and clears an obsolete text timer", async () => {
+    const { measure, stop, settle } = await follow()
+    resize()
+    frame()
+    const roll = document.createElement("span")
+    roll.dataset.roll = ""
+    mutate("childList", roll)
+    frame()
+    expect(measure).toHaveBeenCalledTimes(1)
+    mutate("childList")
+    frame()
+    expect(measure).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(settle + 16)
+    expect(measure).toHaveBeenCalledTimes(2)
+    stop()
+  })
+
+  it("defers an already queued measurement when the header leaves the viewport", async () => {
+    const { measure, stop } = await follow()
+    resize()
+    view(false)
+    frame()
+    expect(measure).not.toHaveBeenCalled()
+    view(true)
+    frame()
+    expect(measure).toHaveBeenCalledOnce()
+    stop()
+  })
+
+  it("limits high-density scenes when GPU rendering is unavailable, even with storage blocked", async () => {
+    const { sceneDpr, setCardless, isCardless } = await import("./pond")
+    vi.stubGlobal("localStorage", { setItem() { throw new Error("blocked") }, removeItem() { throw new Error("blocked") } })
+    expect(setCardless(true)).toBe(true)
+    expect(sceneDpr()).toBe(1)
+    expect(isCardless()).toBe(true)
+    expect(setCardless(true)).toBe(false)
+    expect(setCardless(false)).toBe(true)
+    expect(sceneDpr()).toBe(2)
+  })
+
+  it("paints on resize and palette changes, then rests until motion is enabled", async () => {
+    const { mount, PondRenderer } = await import("@/vendor/ascii-pond/pond.js")
+    const media = Object.assign(new EventTarget(), { matches: true })
+    vi.stubGlobal("matchMedia", (query: string) => query.includes("reduced-motion") ? media : new EventTarget())
+    const canvas = document.createElement("canvas")
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 320))
+    vi.spyOn(canvas, "getContext").mockReturnValue(null)
+    const draw = vi.spyOn(PondRenderer.prototype, "render").mockImplementation(() => {})
+    const scene = mount(canvas)
+    try {
+      expect(draw).toHaveBeenCalledOnce()
+      scene.resize()
+      expect(draw).toHaveBeenCalledOnce()
+      scene.setTheme(true)
+      expect(draw).toHaveBeenCalledTimes(2)
+      frame()
+      draw.mockClear()
+      vi.advanceTimersByTime(500)
+      expect(draw).not.toHaveBeenCalled()
+      media.matches = false
+      media.dispatchEvent(new Event("change"))
+      vi.advanceTimersByTime(100)
+      expect(scene.pond.time).toBeGreaterThan(0)
+    } finally {
+      scene.destroy()
+    }
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("measures a resize the next frame", async () => {

@@ -1,4 +1,4 @@
-import { lazy, startTransition, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { PrivateAuthGate, TurnstileGate, WsTimeoutModal } from "@/components/AuthGates"
 import { LiveStatus } from "@/components/LiveStatus"
@@ -28,9 +28,10 @@ import {
   type Config
 } from "@/lib/config"
 import { isSortKey, narrow, NO_FILTERS, type Filters } from "@/lib/filter"
-import { applyPalette, applyScene, transitionPalette } from "@/lib/palette"
-import { preloadPond } from "@/lib/pond"
-import { preloadRealm } from "@/lib/realm"
+import { applyPalette, applyScene, canCrossFade, transitionPalette, transitionScene } from "@/lib/palette"
+import { chunk } from "@/lib/chunk"
+import { loadPondEngine, preloadPond } from "@/lib/pond"
+import { loadRealmEngine, preloadRealm } from "@/lib/realm"
 import { useRates } from "@/lib/rates"
 import { buildHashUrl, type DetailTab } from "@/lib/route"
 import { sceneIcon, sceneOff } from "@/lib/sceneIcons"
@@ -44,17 +45,26 @@ function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
   document.title = [nodeName, siteName || "CF Server Monitor"].filter(Boolean).join(" · ")
 }
 
-type DetailComponent = typeof import("@/components/NodeDetail").NodeDetail
-let detailReady: DetailComponent | null = null
-let detailRequest: Promise<{ default: DetailComponent }> | null = null
-const loadDetail = () =>
-  (detailRequest ??= import("@/components/NodeDetail").then((m) => {
-    detailReady = m.NodeDetail
-    return { default: m.NodeDetail }
-  }))
-const LazyDetail = lazy(loadDetail)
-const prefetchDetail = () => {
-  void loadDetail()
+const detail = chunk(() => import("@/components/NodeDetail").then((m) => m.NodeDetail))
+const prefetchDetail = detail.preload
+
+function Detail(props: React.ComponentProps<typeof import("@/components/NodeDetail").NodeDetail>) {
+  const [state, setState] = useState<"loading" | "ready" | "failed">(() => detail.ready() ? "ready" : "loading")
+  useEffect(() => {
+    if (state !== "loading") return
+    let active = true
+    void detail.load().then(
+      () => { if (active) setState("ready") },
+      () => { if (active) setState("failed") },
+    )
+    return () => { active = false }
+  }, [state])
+  const Page = detail.ready()
+  if (Page) return <Page {...props} />
+  if (state === "failed") {
+    return <EmptyState alert title={t("加载节点详情失败")} action={{ label: t("重试"), onClick: () => setState("loading") }} />
+  }
+  return <Skeleton className="h-[34rem]" />
 }
 
 function stored(key: string): string | null {
@@ -262,7 +272,6 @@ function useTheme(mode: Config["color_mode"] | null) {
         }
       }
       const nextDark = value ? value === "dark" : site === "dark" || (site !== "light" && system)
-      if (nextDark === dark) return setSaved(value)
       transitionPalette(nextDark, at, () => flushSync(() => setSaved(value)))
     },
   ] as const
@@ -316,7 +325,7 @@ export default function App() {
   useEffect(() => {
     void initConfigs()
     const runIdle = () => {
-      void loadDetail()
+      prefetchDetail()
       preloadPond()
       preloadRealm()
     }
@@ -393,14 +402,17 @@ export default function App() {
   }, [configLoading, config.pond, config.scene])
 
   const pickScene = (choice: SceneChoice) => {
-    if (choice === "off") {
-      store("glyphscape:pond", "off")
-      return setShown(false)
+    const commit = () => {
+      store("glyphscape:pond", choice === "off" ? "off" : "on")
+      setShown(choice !== "off")
+      if (choice !== "off") {
+        store("glyphscape:scene", choice)
+        setPickedScene(choice)
+      }
     }
-    store("glyphscape:pond", "on")
-    store("glyphscape:scene", choice)
-    setShown(true)
-    setPickedScene(choice)
+    const prepare = () =>
+      choice === "wraith" ? loadRealmEngine() : choice === "pond" ? loadPondEngine() : undefined
+    if (!transitionScene(choice === "wraith" && config.pond, prepare, () => flushSync(commit))) commit()
   }
 
   const activeScene: SceneChoice = sceneOff(shown, configLoading, config.pond, siteScene) ? "off" : scene
@@ -414,7 +426,7 @@ export default function App() {
     const was = listTop.current
     listTop.current = { scene: activeScene, top }
     if (!was || was.scene === activeScene || Math.abs(was.top - top) < 1) return
-    if (MOTION.matches) return
+    if (MOTION.matches || canCrossFade()) return
     const from = `translateY(${was.top - top}px)`
     for (const el of [list, footRef.current]) {
       el?.animate([{ transform: from }, { transform: "none" }], { duration: 560, easing: "cubic-bezier(0.37, 0, 0.63, 1)" })
@@ -569,7 +581,6 @@ export default function App() {
   }
 
   const primary = config.primary_currency
-  const Detail = detailReady ?? LazyDetail
   const notice = config.notice.trim()
   const adminUrl = getAdminEntryUrl(getApiBases()[0])
 
@@ -711,20 +722,18 @@ export default function App() {
                   <Skeleton className="h-96" />
                 ) : selected ? (
                   <Card className="flex-col bg-card p-4 sm:p-6">
-                    <Suspense fallback={<Skeleton className="h-[34rem]" />}>
-                      <Detail
-                        node={selected}
-                        allowLongHistory={authorized}
-                        price={config.show_price}
-                        rates={rates}
-                        primary={primary}
-                        turnstileEnabled={Boolean(primaryConfig?.turnstile_enabled)}
-                        onUnauthorized={handleUnauthorized}
-                        onForbidden={handleForbidden}
-                        tab={detailTab}
-                        onTab={setDetailTab}
-                      />
-                    </Suspense>
+                    <Detail
+                      node={selected}
+                      allowLongHistory={authorized}
+                      price={config.show_price}
+                      rates={rates}
+                      primary={primary}
+                      turnstileEnabled={Boolean(primaryConfig?.turnstile_enabled)}
+                      onUnauthorized={handleUnauthorized}
+                      onForbidden={handleForbidden}
+                      tab={detailTab}
+                      onTab={setDetailTab}
+                    />
                   </Card>
                 ) : (
                   <div className="py-10">

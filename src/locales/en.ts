@@ -296,6 +296,7 @@ const en: Record<string, string> = {
   "重试": "Retry",
   "无法连接到 CF-Server-Monitor 后端": "Cannot reach the CF-Server-Monitor backend",
   "加载站点配置失败": "Failed to load site config",
+  "加载节点详情失败": "Failed to load node details",
   "加载节点列表失败": "Failed to load nodes",
   "跨域请求被拒绝，请在 Worker 配置 CORS_ALLOWED_ORIGINS": "Cross-origin request refused; set CORS_ALLOWED_ORIGINS on the Worker",
   "基于": "based on",

@@ -296,6 +296,7 @@ const zhTW: Record<string, string> = {
   "重试": "重試",
   "无法连接到 CF-Server-Monitor 后端": "無法連線到 CF-Server-Monitor 後端",
   "加载站点配置失败": "載入站點設定失敗",
+  "加载节点详情失败": "載入節點詳情失敗",
   "加载节点列表失败": "載入節點列表失敗",
   "跨域请求被拒绝，请在 Worker 配置 CORS_ALLOWED_ORIGINS": "跨域請求被拒絕，請在 Worker 設定 CORS_ALLOWED_ORIGINS",
   "基于": "基於",
