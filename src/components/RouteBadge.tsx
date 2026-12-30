@@ -39,8 +39,8 @@ export const RouteBadge = memo(function RouteBadge({
         className,
       )}
     >
-      {showCarrier && <span className="shrink-0 opacity-75">{route.label}</span>}
-      <span className="truncate font-medium">
+      {showCarrier && <span className="max-w-[10rem] truncate opacity-75">{route.label}</span>}
+      <span className={cn("truncate font-medium", showCarrier && "max-w-[65%] shrink-0")}>
         {short ? shortRouteLabel(route.value) : route.value}
       </span>
     </span>

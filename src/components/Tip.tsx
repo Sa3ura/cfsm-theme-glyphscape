@@ -29,7 +29,7 @@ export function TipLayer() {
     box.setAttribute("role", "tooltip")
     box.id = "page-tip"
     box.className =
-      "pointer-events-none fixed top-0 left-0 z-50 max-w-80 rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-sm whitespace-pre-line"
+      "pointer-events-none fixed top-0 left-0 z-50 max-w-[min(20rem,calc(100vw-1rem))] rounded-md border bg-popover px-2 py-1 text-xs text-foreground shadow-sm whitespace-pre-line [overflow-wrap:anywhere]"
     box.hidden = true
     document.body.append(box)
 

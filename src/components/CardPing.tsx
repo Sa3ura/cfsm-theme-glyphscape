@@ -101,7 +101,7 @@ function probeCandidates(node: Node) {
   const allowWindowBlocks = node.sysConfig?.show_three_net_details !== false
   const server = node.cfsmServer
   const pingWindow = allowWindowBlocks && Array.isArray(node.cfsmPing) ? node.cfsmPing : []
-  return getCfsmCarriers(node.siteConfig).filter((c) => {
+  return getCfsmCarriers(node.siteConfig, server.ping_names).filter((c) => {
     if (isProbeDisabled(node, c)) return false
     const livePing = server[c.pingField] as number | null | false | undefined
     const liveLoss = server[c.lossField] as number | null | false | undefined
@@ -161,9 +161,12 @@ function selectProbes(node: Node, wanted: string) {
   const matched = [
     ...new Set(
       listed.flatMap((n) => {
-        const byKey = candidates.find((c) => c.key === n.toLowerCase())
-        if (byKey) return [byKey]
-        return candidates.filter((c) => c.name === n || c.name.includes(n) || seededMatch(c.key, c.name, n)).slice(0, 1)
+        // A saved key must never select a different probe named after that key.
+        if (isProbeKey(n)) return candidates.filter((c) => c.key === n.toLowerCase())
+        // Keep hand-written site filters stable when a server renames a probe.
+        const match = candidates.find((c) => c.globalName.includes(n) || seededMatch(c.key, c.globalName, n))
+          ?? candidates.find((c) => c.name.includes(n))
+        return match ? [match] : []
       }),
     ),
   ]
@@ -172,11 +175,11 @@ function selectProbes(node: Node, wanted: string) {
   return terms.every(isProbeKey) ? [] : candidates.slice(0, 3)
 }
 
-/** Every probe any of `nodes` reports, in the backend's order: what the settings panel offers. */
+/** The shared picker uses site names, never the first server's private overrides. */
 export function availableProbes(nodes: readonly Node[]): { key: string; name: string }[] {
   const seen = new Map<string, { key: string; name: string; id: number }>()
   for (const n of nodes) {
-    for (const c of probeCandidates(n)) if (!seen.has(c.key)) seen.set(c.key, { key: c.key, name: c.name, id: c.id })
+    for (const c of probeCandidates(n)) if (!seen.has(c.key)) seen.set(c.key, { key: c.key, name: c.globalName, id: c.id })
   }
   return [...seen.values()].sort((a, b) => a.id - b.id).map(({ key, name }) => ({ key, name }))
 }
@@ -476,6 +479,7 @@ function SparkPingChart({
             <div key={line.key} className={cn("flex min-h-[1.125rem] min-w-0 items-center", grid ? "gap-1" : "gap-1.5")}>
               <span
                 className="flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors group-hover/ping:text-foreground"
+                data-tip={line.name}
               >
                 {/* In the 2 × 2 grid the name itself takes the line colour, saving the dot's width. */}
                 {!grid && <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
@@ -965,7 +969,7 @@ function LatestValue({ line, value = line.latest, showLoss = true, tight = false
 }
 
 /** Float the reading so a wrapped badge can use the entire next line. */
-function GridRouteReading({ line, color, summary, value = line.latest, showLoss }: {
+function GridRouteReading({ line, color, summary, value = line.latest, showLoss = true }: {
   line: ProbeLine
   color?: string
   summary?: string
@@ -977,7 +981,16 @@ function GridRouteReading({ line, color, summary, value = line.latest, showLoss 
       <span className={cn("tnum float-right ml-1 whitespace-nowrap", latencyTone(value))}>
         <LatestValue line={line} value={value} showLoss={showLoss} tight />
       </span>
-      <span className="mr-1 inline-block max-w-[calc(100%-0.25rem)] truncate align-top" style={{ color }} data-tip={line.route ? `${line.name} (${line.route.value})` : line.name}>
+      <span
+        className={cn(
+          "mr-1 inline-block truncate align-top",
+          showLoss && (line.loss === null || (line.loss ?? 0) >= 1)
+            ? "max-w-[max(3rem,100%-4.5rem)]"
+            : "max-w-[max(3rem,100%-3rem)]",
+        )}
+        style={{ color }}
+        data-tip={line.route ? `${line.name} (${line.route.value})` : line.name}
+      >
         {line.name}
       </span>
       {line.route && <RouteBadge route={line.route} compact short className="align-top" />}
@@ -1058,7 +1071,7 @@ function ProbeRow({
         className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
         data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
       >
-        <ProbeLabel line={line} rowsNameMax="max-w-[3.25rem]" />
+        <ProbeLabel line={line} rowsNameMax="max-w-[min(3.25rem,55%)]" />
       </span>
       <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2.5" />
       <span className={cn("tnum text-right whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
@@ -1256,8 +1269,13 @@ export const PingCell = memo(function PingCell({ node, onOpen }: { node: Node; o
             {shown.some((l) => typeof l.latest === "number") && <span className="text-muted-foreground"> ms</span>}
             {more > 0 && <span className="text-muted-foreground"> +{more}</span>}
           </div>
-          <div className="mt-0.5 truncate text-[11px] text-muted-foreground transition-colors group-hover/ping:text-foreground">
-            {shown.map((l) => l.name).join(" · ")}
+          <div className="mt-0.5 flex text-[11px] text-muted-foreground transition-colors group-hover/ping:text-foreground">
+            {shown.map((l, i) => (
+              <span key={l.key} className="contents">
+                {i > 0 && <span className="shrink-0 whitespace-pre"> · </span>}
+                <span className="min-w-[1.5rem] truncate">{l.name}</span>
+              </span>
+            ))}
           </div>
         </>
       ) : (
@@ -1281,7 +1299,7 @@ export function PingSummaryLines({ lines, layout = "rows", onClick }: { lines: P
   const paired = layout === "grid" && lines.length > 1
   const content = lines.map((l, i) => (
     <span key={l.key} data-probe={l.key} className="contents">
-      <span className={cn("min-w-0 pr-3 text-left break-words text-muted-foreground", paired && i % 2 === 1 && "@md:pl-6")}>
+      <span className={cn("min-w-0 pr-3 text-left [overflow-wrap:anywhere] text-muted-foreground", paired && i % 2 === 1 && "@md:pl-6")}>
         {l.name}
         {l.route && <RouteBadge route={l.route} compact className="ml-1 align-middle" />}
       </span>
@@ -1296,7 +1314,7 @@ export function PingSummaryLines({ lines, layout = "rows", onClick }: { lines: P
     </span>
   ))
   const gridCls = cn(
-    "inline-grid grid-cols-[minmax(0,auto)_auto_auto] items-baseline gap-y-1 align-top",
+    "inline-grid max-w-full grid-cols-[minmax(0,auto)_auto_auto] items-baseline gap-y-1 align-top",
     paired && "@md:grid-cols-[minmax(0,auto)_auto_auto_minmax(0,auto)_auto_auto]",
   )
   if (!onClick) return <span className={gridCls}>{content}</span>

@@ -250,7 +250,8 @@ export function useCfsmNodes({
   const commitServers = useCallback((rawList: Server[]) => {
     serversRef.current = rawList
     const mapped = rawList.map((s) => {
-      const cfg = configByBaseRef.current.get(s._apiBase || '') ?? primaryConfig
+      // A site with no config must not inherit a different site's probe names.
+      const cfg = s._apiBase ? configByBaseRef.current.get(s._apiBase) : primaryConfig
       return serverToNode(s, cfg, cfg?.site_title)
     })
     const reused = reuseNodes(previousNodesRef.current, mapped)

@@ -1,3 +1,4 @@
+import type { PingKey, PingNameKey, PingNames } from '@/types/cfsm'
 import { t, tk } from './i18n'
 
 export type RouteKey = 'ct' | 'cu' | 'cm'
@@ -13,14 +14,8 @@ export interface RouteEntry {
   tier: RouteTier
 }
 
-export interface RouteLabelConfig {
-  ct?: string
-  cu?: string
-  cm?: string
-  custom_ct_name?: string
-  custom_cu_name?: string
-  custom_cm_name?: string
-}
+type PingLabelConfig = Partial<Record<`${PingNameKey}_name`, string>>
+export type RouteLabelConfig = PingLabelConfig & Partial<Record<RouteKey, string>>
 
 const ROUTE_LIMIT = 32
 const PREMIUM_RE = /CN2\s*GIA|\bGIA\b|9929|CMIN2|AS4809|AS9929|AS58807|CTGNet|IEPL|IPLC/i
@@ -51,11 +46,10 @@ export function getRouteTier(label: unknown): RouteTier {
 const ROUTE_DEFS: ReadonlyArray<{
   key: RouteKey
   field: RouteField
-  customKey: 'custom_ct_name' | 'custom_cu_name' | 'custom_cm_name'
 }> = [
-  { key: 'ct', field: 'route_ct', customKey: 'custom_ct_name' },
-  { key: 'cu', field: 'route_cu', customKey: 'custom_cu_name' },
-  { key: 'cm', field: 'route_cm', customKey: 'custom_cm_name' },
+  { key: 'ct', field: 'route_ct' },
+  { key: 'cu', field: 'route_cu' },
+  { key: 'cm', field: 'route_cm' },
 ]
 
 // The names the admin panel stores by default (upstream seeds custom_*_name with
@@ -75,6 +69,28 @@ export function carrierName(key: RouteKey, configured?: unknown): string {
   return !name || def.seeded.includes(name) ? t(def.key) : name
 }
 
+/** Only site defaults are translated. A server override is always a literal label. */
+export function resolvePingName(
+  key: PingKey,
+  config?: PingLabelConfig | null,
+  names?: PingNames | null,
+) {
+  const field: PingNameKey = key === 'ct' || key === 'cu' || key === 'cm' || key === 'bd' ? `custom_${key}` : key
+  const configured = String(config?.[`${field}_name`] ?? '').trim()
+  let globalName: string
+  if (key === 'ct' || key === 'cu' || key === 'cm') {
+    globalName = carrierName(key, configured)
+  } else if (key === 'bd') {
+    globalName = configured || 'BGP'
+  } else {
+    const n = Number(key.slice(-1))
+    globalName = !configured || configured === `Node ${n}` ? t('节点 {n}', { n }) : configured
+  }
+  const local = names?.[field]
+  const override = typeof local === 'string' ? Array.from(local.trim()).slice(0, 32).join('').trim() : ''
+  return { globalName, name: override || globalName }
+}
+
 /**
  * The short form of a route for tight spots (the 2 × 2 latency grid): drops the
  * `CN2` before GIA/GT and the `AS` before an AS number, so `CN2 GIA` reads `GIA`
@@ -90,6 +106,7 @@ export function shortRouteLabel(value: string): string {
 
 export function extractServerRoutes(
   server: {
+    ping_names?: PingNames | null
     route_ct?: unknown
     route_cu?: unknown
     route_cm?: unknown
@@ -106,12 +123,10 @@ export function extractServerRoutes(
   for (const def of ROUTE_DEFS) {
     const back = normalizeRouteLabel(server[def.field])
     if (!back) continue
-    const label = carrierName(
-      def.key,
-      normalizeRouteLabel(labels?.[def.key]) ||
-        normalizeRouteLabel(labels?.[def.customKey]) ||
-        normalizeRouteLabel(server.sysConfig?.[def.customKey]),
-    )
+    const field = `custom_${def.key}_name` as const
+    const configured = normalizeRouteLabel(labels?.[def.key]) ||
+      normalizeRouteLabel(labels?.[field]) || server.sysConfig?.[field]
+    const { name: label } = resolvePingName(def.key, { [field]: configured }, server.ping_names)
     routes.push({
       key: def.key,
       field: def.field,
