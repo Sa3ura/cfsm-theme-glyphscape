@@ -4,10 +4,10 @@ import { HeroWake } from "@/components/HeroWake"
 
 import { Regions } from "@/components/Regions"
 import { throughput, type Node } from "@/lib/api"
-import { monthly, remaining, sum, type Rates } from "@/lib/cost"
+import { monthly, sum, type Rates } from "@/lib/cost"
 import { bytes, money, pair, pct, percent, rate } from "@/lib/format"
 import { t, tk } from "@/lib/i18n"
-import { daysLeft, deployed, showsTraffic } from "@/lib/nodeStatus"
+import { daysLeft, deployed, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { headlines } from "@/lib/trouble"
 import { cn } from "@/lib/utils"
 
@@ -219,17 +219,17 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: Nod
   const wrong = headlines(nodes)
   const busiest = wrong.length ? null : pickHeroPeak(online, peak)
   const link = { onOpen, onPrefetch }
-  const grid = columns(Number(showTraffic) + Number(showExpiry) + (showCost ? 2 : 0), showTraffic)
 
   const spend = sum((showCost ? priced : []).flatMap((n) => {
     const amount = monthly(n)
     return amount === null ? [] : [{ amount, currency: n.currency }]
   }), rates)
-  const left = sum((showCost ? priced : []).flatMap((n) => {
-    if (n.sysConfig?.show_expire === false) return []
-    const amount = remaining(n, daysLeft(n))
+  const left = sum((cost ? nodes : []).flatMap((n) => {
+    const amount = visibleRemaining(n)
     return amount === null ? [] : [{ amount, currency: n.currency }]
   }), rates)
+  const showRemaining = left.count > 0
+  const grid = columns(Number(showTraffic) + Number(showExpiry) + Number(showCost) + Number(showRemaining), showTraffic)
   const next = expiring
     .flatMap((n) => {
       const days = daysLeft(n)
@@ -340,14 +340,14 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: Nod
             <span className="tnum">{spend.count ? spent.first : "—"}</span>
           </Stat>
         )}
-        {showCost && (
-          <Stat label={t("剩余价值")} foot={left.count ? kept.second : t("没有可折算的")}>
-            <span className="tnum">{left.count ? kept.first : "—"}</span>
+        {showRemaining && (
+          <Stat label={t("剩余价值")} foot={kept.second}>
+            <span className="tnum">{kept.first}</span>
           </Stat>
         )}
       </dl>
 
-      {showCost && (spend.count > 0 || left.count > 0) && (
+      {(spend.count > 0 || showRemaining) && (
         <p className="tnum mt-5 max-sm:mt-2 text-[11px] text-muted-foreground">
           {t("汇率")} 1 USD = ¥{(usd ?? 0).toFixed(4)} · {rates.live ? t("{date} 更新", { date: rates.date.slice(5) }) : t("参考值，未取到当日汇率")}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&

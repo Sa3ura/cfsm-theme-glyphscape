@@ -111,12 +111,12 @@ describe("NodeDetail latency fact", () => {
     ping_ct: 30, ping_cu: 40, ping_cm: 50, ping_bd: 60, loss_ct: 0, loss_cu: 0, loss_cm: 0, loss_bd: 0,
   } as unknown as Server
 
-  const mountDetail = (over: Partial<Server>, show = true) => {
+  const mountDetail = (over: Partial<Server>, show = true, authorization = false) => {
     const host = document.createElement("div")
     document.body.append(host)
     const root = dom.createRoot(host)
     const onTab = vi.fn()
-    const node = adapter.serverToNode({ ...server, price: "6", billing_cycle: "monthly", currency: "USD", ...over })
+    const node = adapter.serverToNode({ ...server, price: "6", billing_cycle: "monthly", currency: "USD", ...over }, { authorization })
     act(() => root.render(
       <card.PingConfig.Provider value={{ show, probes: "cu,ct", layout: "rows", style: "blocks", emptyMode: "compact" }}>
         <detail.NodeDetail
@@ -128,6 +128,13 @@ describe("NodeDetail latency fact", () => {
     ))
     return { host, onTab, done: () => act(() => root.unmount()) }
   }
+
+  it("shows admins the value without revealing hidden dates or days", () => {
+    const { host, done } = mountDetail({ expire_date: "2099-12-01", sysConfig: { show_expire: false } }, true, true)
+    expect(host.textContent).toContain("剩余价值")
+    expect(host.textContent).not.toMatch(/2099-12-01|到期|剩\s*\d+\s*天/)
+    done()
+  })
 
   it.each(["2099-12-01", "2020-01-01"])("hides traffic totals and derived expiry for %s", (expire_date) => {
     const { host, done } = mountDetail({ expire_date, sysConfig: { show_tf: false, show_expire: false } })

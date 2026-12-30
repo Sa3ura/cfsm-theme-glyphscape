@@ -35,6 +35,17 @@
   gap: 0.125rem;
 }
 
+/* Keep the three load averages intact. Wrap at spaces for larger readings. */
+.node-table-row > [data-cell="cpu"] .node-table-foot {
+  white-space: normal;
+}
+
+@container node-table (width < 22rem) {
+  .node-table-row > [data-cell="cpu"] .node-table-foot {
+    letter-spacing: -0.025em;
+  }
+}
+
 @container node-table (width < 44rem) {
   .node-table-row > [data-cell] {
     grid-column: span 2;

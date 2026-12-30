@@ -212,9 +212,8 @@ export function Swatch({ color, dash }: { color: string; dash?: string }) {
 
 /**
  * A chart under its title, with a key to its lines on the right where there is
- * more than one. The title row is one fixed height whether or not it carries a
- * key: sized by its content, a row with a key was 3 px taller and the plots
- * beside each other in the grid sat out of line.
+ * more than one. Keep the same minimum height across panels so adjacent
+ * plots align, but let the key move below a long title on narrow screens.
  *
  * The row is also where `readout`, the hovered or touched minute's line
  * (`ReadoutLine`), is drawn, over the title, while the pointer is on the plot.
@@ -222,10 +221,10 @@ export function Swatch({ color, dash }: { color: string; dash?: string }) {
 export function Panel({ title, keys, readout, children }: { title: string; keys?: Key[]; readout?: ReactNode; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <div className="relative mb-2 flex h-5 items-center justify-between gap-3">
-        <h4 className="truncate text-xs leading-4 font-medium text-muted-foreground">{title}</h4>
+      <div className="relative mb-2 flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1">
+        <h4 className="min-w-0 text-xs leading-4 font-medium text-muted-foreground">{title}</h4>
         {keys && (
-          <div className="flex shrink-0 items-center gap-3 text-[11px] leading-4 text-muted-foreground">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground">
             {keys.map((k) => (
               <span key={k.label} className="inline-flex items-center gap-1.5">
                 <Swatch color={k.color} dash={k.dash} />

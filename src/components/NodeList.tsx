@@ -1,6 +1,7 @@
 import { useContext } from "react"
 
 import { PingConfig, type OpenNode } from "@/components/CardPing"
+import { hasVisibleBilling } from "@/lib/nodeStatus"
 import { EmptyState } from "@/components/EmptyState"
 import { Flag } from "@/components/Flag"
 import { SearchIcon, ServerIcon } from "@/components/icons"
@@ -41,7 +42,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
     ...groups.map((g) => [g, g, nodes.filter((n) => n.group === g).length] as const),
     ...(ungrouped && groups.length ? [["", t("未分组"), ungrouped] as const] : []),
   ]
-  const priced = price && nodes.some((n) => n.price > 0 && n.sysConfig?.show_price !== false)
+  const priced = price && nodes.some(hasVisibleBilling)
   const { emptyMode } = useContext(PingConfig)
   const regionNodeBase = filters.region
     ? nodes.find((n) => (n.country ?? "").toUpperCase() === filters.region)?.apiBase

@@ -6,11 +6,11 @@ import { NodeLink } from "@/components/NodeLink"
 import { RouteStrip } from "@/components/RouteBadge"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
-import { convert, remaining, type Rates } from "@/lib/cost"
+import { convert, type Rates } from "@/lib/cost"
 import { HOT, TRAFFIC_WARN, type SortKey } from "@/lib/filter"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficResetLabel, nextTrafficReset, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { daysLeft, deployed, monthUsage, showsTraffic } from "@/lib/nodeStatus"
+import { daysLeft, deployed, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { openInNewTab } from "@/lib/route"
 import { trouble } from "@/lib/trouble"
 import { cn } from "@/lib/utils"
@@ -34,7 +34,7 @@ const Bar = memo(function Bar({ pct, foot, warn }: { pct: number | null; foot?: 
           style={{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }}
         />
       </div>
-      {foot && <div className="tnum mt-1 truncate text-[11px] text-muted-foreground" data-tip={foot} data-tip-overflow="">{foot}</div>}
+      {foot && <div className="node-table-foot tnum mt-1 truncate text-[11px] text-muted-foreground" data-tip={foot} data-tip-overflow="">{foot}</div>}
     </div>
   )
 })
@@ -94,6 +94,8 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen, s
 }) {
   // One column for every site: it stays while any of them shows traffic.
   const traffic = nodes.some(showsTraffic)
+  const hasRemaining = price && nodes.some((n) => visibleRemaining(n) !== null)
+  const billingLabel = price ? (hasRemaining ? t("价格 · 剩余") : t("价格")) : t("到期")
   const sorting = { sort, onSort }
   return (
     <Card className="node-table-container flex-col bg-card">
@@ -107,7 +109,7 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen, s
           <SortHeader label={t("网速")} sortKey="speed" {...sorting} />
           {ping && <SortHeader label={t("延迟")} sortKey="ping" {...sorting} />}
           {traffic && <SortHeader label={t("本期流量")} sortKey="traffic" {...sorting} />}
-          <SortHeader label={price ? t("价格 · 剩余") : t("到期")} sortKey={price ? "price" : "expiry"} {...sorting} />
+          <SortHeader label={billingLabel} sortKey={price ? "price" : "expiry"} {...sorting} />
         </div>
         {nodes.map((n) => (
           <Row key={n.id} n={n} price={price} ping={ping} traffic={traffic} rates={rates} primary={primary} onOpen={onOpen} />
@@ -132,7 +134,7 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
   const reset = nextTrafficReset(n.traffic_reset_day)
   const resetLabel = trafficResetLabel(n.traffic_reset_day)
   const days = daysLeft(n)
-  const left = remaining(n, days)
+  const left = price ? visibleRemaining(n, days) : null
   const worth = left === null ? null : convert(left, n.currency, rates)
   const code = n.currency.toUpperCase()
   const billed = n.price > 0 && code !== "CNY" && code !== "USD" ? convert(n.price, code, rates) : null
@@ -229,7 +231,7 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
       )}
       <TableCell
         cell="billing"
-        label={showPrice ? (showExpire ? t("价格 · 剩余") : t("价格")) : showExpire ? t("到期") : undefined}
+        label={showPrice ? (left !== null ? t("价格 · 剩余") : t("价格")) : left !== null ? t("剩余价值") : showExpire ? t("到期") : undefined}
         className="tnum text-xs"
       >
         {showPrice && (
@@ -244,15 +246,16 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
             )}
           </div>
         )}
-        {showExpire && (
+        {(showExpire || left !== null) && (
           <div className="mt-0.5 text-[11px] text-muted-foreground">
-            {showPrice && left !== null ? `${t("剩余")} ${worth ? pick(worth) : money(left, code)} · ` : ""}
-            <span className={expiry?.tone === "hot" ? "text-hot" : expiry?.tone === "warn" ? "text-warn" : undefined}>
+            {left !== null && `${t("剩余")} ${worth ? pick(worth) : money(left, code)}`}
+            {left !== null && showExpire && " · "}
+            {showExpire && <span className={expiry?.tone === "hot" ? "text-hot" : expiry?.tone === "warn" ? "text-warn" : undefined}>
               {days === null ? t("长期") : days < 0 ? t("已过期 {n} 天", { n: -days }) : days === 0 ? t("今天到期") : t("{n} 天到期", { n: days })}
-            </span>
+            </span>}
           </div>
         )}
-        {!showPrice && !showExpire && <span className="text-muted-foreground">—</span>}
+        {!showPrice && !showExpire && left === null && <span className="text-muted-foreground">—</span>}
       </TableCell>
     </div>
   )

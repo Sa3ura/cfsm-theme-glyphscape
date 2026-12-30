@@ -39,11 +39,11 @@ describe("NodeCard ledger", () => {
     const host = document.createElement("div")
     document.body.append(host)
     const root = dom.createRoot(host)
-    const draw = (server: Server) =>
+    const draw = (server: Server, authorization = false) =>
       act(() =>
         root.render(
           <mod.NodeCard
-            node={adapter.serverToNode(server)}
+            node={adapter.serverToNode(server, { authorization })}
             price
             rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }}
             primary="CNY"
@@ -107,6 +107,11 @@ describe("NodeCard ledger", () => {
     draw(raw({ ...billing, sysConfig: { show_expire: false } }))
     expect(host.querySelector(".ledger")?.textContent).toContain("10.00")
     expect(host.textContent).not.toMatch(/到期|剩余/)
+    draw(raw({ ...billing, sysConfig: { show_expire: false, show_price: false } }), true)
+    expect(host.textContent).toContain("剩余")
+    expect(host.textContent).not.toMatch(/到期|月付/)
+    draw(raw({ ...billing, sysConfig: { show_expire: false } }))
+    expect(host.textContent).not.toContain("剩余")
     done()
   })
 })

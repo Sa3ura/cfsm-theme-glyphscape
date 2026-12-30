@@ -130,9 +130,24 @@ describe("Hero overview", () => {
     expect(stat(withHiddenExpiry, "月均支出")).not.toBe(singleSpend)
     expect(stat(withHiddenExpiry, "剩余价值")).toBe(singleValue)
     expect(stat(withHiddenExpiry, "最近到期")).toBe(singleExpiry)
+    const noValue = render([hiddenExpiry, raw("undated", { price: "10", billing_cycle: "monthly" })], cost)
+    expect(stat(noValue, "月均支出")).toContain("¥")
+    expect(stat(noValue, "剩余价值")).toBeNull()
     const allHidden = render([raw("hidden", { sysConfig: { show_price: false, show_expire: false } })], cost)
     expect(stat(allHidden, "月均支出")).toBeNull()
     expect(stat(allHidden, "最近到期")).toBeNull()
+  })
+
+  it("counts only the authorized site's hidden term in an aggregate", () => {
+    const plan = { price: "10", currency: "CNY", billing_cycle: "monthly", expire_date: "2099-10-01", sysConfig: { show_expire: false } }
+    const admin = adapter.serverToNode(raw("a", plan), { authorization: true })
+    const guest = adapter.serverToNode(raw("b", plan), { authorization: false })
+    const value = stat(render([], { nodes: [admin], cost: true }), "剩余价值")
+    expect(value).toContain("¥")
+    const mixed = render([], { nodes: [admin, guest], cost: true })
+    expect(stat(mixed, "剩余价值")).toBe(value)
+    expect(stat(mixed, "最近到期")).toBeNull()
+    expect(stat(render([], { nodes: [guest], cost: true }), "剩余价值")).toBeNull()
   })
 
   it("draws the live rates on separate sides of the waterline and breaks across gaps", () => {

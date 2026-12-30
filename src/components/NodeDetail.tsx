@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react"
 
 import { Skeleton } from "@/components/ui/skeleton"
-import { daysLeft, monthUsage, showsTraffic } from "@/components/NodeCard"
+import { daysLeft, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { LatencyChart, type PingRow } from "@/components/detail/LatencyChart"
 import { ResourceCharts, ResourceSkeleton } from "@/components/detail/ResourceCharts"
 import {
@@ -15,7 +15,7 @@ import { addSample, isLiveRange, liveSample, withLive, type LiveHistory, type Li
 import { PingConfig, PingSummaryLines, buildNodeProbeLines, selectCarriers } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { UnlockTable } from "@/components/UnlockBadges"
-import { convert, remaining, type Rates } from "@/lib/cost"
+import { convert, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair, nextTrafficReset, trafficResetLabel,
   RATE_FLOOR, reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
@@ -442,7 +442,7 @@ export function NodeDetail({
   const showTf = showsTraffic(node)
   const reset = nextTrafficReset(node.traffic_reset_day)
   const resetLabel = trafficResetLabel(node.traffic_reset_day)
-  const worth = showPrice ? remaining(node, days) : null
+  const worth = price ? visibleRemaining(node) : null
   const both = (amount: number) => {
     const c = convert(amount, node.currency, rates)
     if (!c) return money(amount, node.currency)
@@ -543,9 +543,9 @@ export function NodeDetail({
             {showTf && <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />}
             <Fact label={t("延迟")} value={pingNow} />
           </Facts>
-          {(showPrice || showExpire) && (
-            <Facts title={showPrice ? t("费用") : t("到期")}>
-              <Fact
+          {(showPrice || showExpire || worth !== null) && (
+            <Facts title={showPrice || worth !== null ? t("费用") : t("到期")}>
+              {renewal.length > 0 && <Fact
                 label={showPrice ? t("续费") : t("到期")}
                 value={renewal.map((part, i) => (
                   <span key={i}>
@@ -553,12 +553,12 @@ export function NodeDetail({
                     <span className={`whitespace-nowrap ${part.tone ?? ""}`}>{part.text}</span>
                   </span>
                 ))}
-              />
+              />}
               <Fact
                 label={t("剩余价值")}
                 value={
                   worth !== null ? (
-                    `${both(worth)} · ${t("剩 {n} 天", { n: days })}`
+                    days === null ? both(worth) : `${both(worth)} · ${t("剩 {n} 天", { n: days })}`
                   ) : showPrice && days !== null && days <= 0 && node.price > 0 ? (
                     <span className="text-warn">{days === 0 ? t("今天到期") : t("已过期 {n} 天", { n: -days })}</span>
                   ) : null

@@ -1,6 +1,7 @@
 import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { PrivateAuthGate, TurnstileGate, WsTimeoutModal } from "@/components/AuthGates"
+import { hasVisibleBilling } from "@/lib/nodeStatus"
 import { LiveStatus } from "@/components/LiveStatus"
 import { maxProbeLines, PingConfig, usePingRanks } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
@@ -697,7 +698,7 @@ export default function App() {
                 summary={config.show_summary}
                 globe={config.show_globe && !stacked}
                 onPrefetch={prefetchDetail}
-                cost={config.show_price && config.show_cost && sorted.some((n) => n.price > 0 && n.sysConfig?.show_price !== false)}
+                cost={config.show_price && config.show_cost && sorted.some(hasVisibleBilling)}
                 rates={rates}
                 primary={primary}
                 peak={config.hero_peak}
