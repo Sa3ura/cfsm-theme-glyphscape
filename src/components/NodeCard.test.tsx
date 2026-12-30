@@ -14,7 +14,7 @@ const raw = (over: Partial<Record<keyof Server, unknown>>) =>
     ...over,
   }) as unknown as Server
 
-describe("NodeCard traffic reset", () => {
+describe("NodeCard ledger", () => {
   let mod: typeof import("@/components/NodeCard")
   let adapter: typeof import("@/lib/cfsmAdapter")
   let dom: typeof import("react-dom/client")
@@ -44,8 +44,7 @@ describe("NodeCard traffic reset", () => {
         root.render(
           <mod.NodeCard
             node={adapter.serverToNode(server)}
-            price={false}
-            remarks={false}
+            price
             rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }}
             primary="CNY"
             onOpen={() => {}}
@@ -58,7 +57,7 @@ describe("NodeCard traffic reset", () => {
   it("shows the days to the next reset with its UTC date", () => {
     const { host, draw, done } = mount()
     draw(raw({ reset_day: 9 }))
-    const mark = host.querySelector('[aria-label*="重置"]')
+    const mark = host.querySelector('span[aria-label*="重置"]')
     expect(mark?.getAttribute("aria-label")).toBe("29 天后重置 · 2027-01-09 (UTC)")
     expect(mark?.textContent).toBe("29天")
     // The page's own hint, not the browser's: nothing on the card has a native title.
@@ -71,6 +70,43 @@ describe("NodeCard traffic reset", () => {
     const { host, draw, done } = mount()
     draw(raw({ reset_day: 0, traffic_limit: "0" }))
     expect(host.querySelector('[aria-label*="重置"]')).toBeNull()
+    expect(host.querySelector(".ledger")?.textContent).toContain("不限")
+    expect(host.querySelector(".ledger")?.textContent).toContain("已用")
+    done()
+  })
+
+  it("keeps capacity figures and the last report while suppressing stale live readings", () => {
+    const { host, draw, done } = mount()
+    draw(raw({ is_online: false, last_updated: Date.now() - 3_600_000, ping_ct: 52, route_ct: "CN2 GIA" }))
+    const rows = Array.from(host.querySelectorAll(".ledger-row"))
+    expect(rows[0].textContent).toBe("CPU—2 核")
+    expect(rows[1].textContent).toBe("内存—2 GB")
+    expect(rows[2].textContent).toBe("硬盘—20 GB")
+    expect(host.querySelector(".ledger")?.textContent).toContain("最后上报")
+    expect(host.querySelector(".ledger")?.textContent).toContain("CN2 GIA")
+    expect(host.querySelector(".ledger")?.textContent).not.toContain("52")
+    done()
+  })
+
+  it("substitutes connections and hides quota, reset and cumulative figures when traffic is hidden", () => {
+    const { host, draw, done } = mount()
+    draw(raw({ sysConfig: { show_tf: false }, tcp_conn: 8, udp_conn: 2, processes: 4 }))
+    const ledger = host.querySelector(".ledger")?.textContent
+    expect(ledger).toContain("连接")
+    expect(ledger).toContain("8 / 2")
+    expect(ledger).toContain("进程 4")
+    expect(ledger).not.toMatch(/流量|累计|重置/)
+    done()
+  })
+
+  it("keeps the billing price without exposing expiry through the remaining value", () => {
+    const { host, draw, done } = mount()
+    const billing = { price: "10", billing_cycle: "monthly", currency: "CNY", expire_date: "2026-12-20" }
+    draw(raw(billing))
+    expect(host.textContent).toContain("剩余")
+    draw(raw({ ...billing, sysConfig: { show_expire: false } }))
+    expect(host.querySelector(".ledger")?.textContent).toContain("10.00")
+    expect(host.textContent).not.toMatch(/到期|剩余/)
     done()
   })
 })

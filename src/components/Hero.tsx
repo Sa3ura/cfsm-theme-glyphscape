@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import { InIcon, OutIcon } from "@/components/icons"
+import { HeroWake } from "@/components/HeroWake"
 
-import { daysLeft, deployed, showsTraffic } from "@/components/NodeCard"
 import { Regions } from "@/components/Regions"
-import { evenGrain, SPEED_WINDOW, throughput, type Node } from "@/lib/api"
-import { cancelFrame, requestBeat } from "@/lib/beat"
+import { throughput, type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
 import { bytes, money, pair, pct, percent, rate } from "@/lib/format"
 import { t, tk } from "@/lib/i18n"
+import { daysLeft, deployed, showsTraffic } from "@/lib/nodeStatus"
+import { headlines } from "@/lib/trouble"
 import { cn } from "@/lib/utils"
 
 const STILL = matchMedia("(prefers-reduced-motion: reduce)")
@@ -34,10 +35,10 @@ function useRoll(target: number, ms = 550): number {
       const value = from + (target - from) * (1 - (1 - k) ** 3)
       now.current = value
       setShown(value)
-      if (k < 1) frame = requestBeat(step)
+      if (k < 1) frame = requestAnimationFrame(step)
     }
-    frame = requestBeat(step)
-    return () => cancelFrame(frame)
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
   }, [target, ms, still])
   return still ? target : shown
 }
@@ -48,82 +49,87 @@ function RollingFigure({ value, format, className }: { value: number; format: (n
 
 function Figure({ text, className }: { text: string; className?: string }) {
   const at = text.lastIndexOf(" ")
+  const figure = at < 0 ? text : text.slice(0, at)
+  const point = figure.indexOf(".")
   return (
     <span data-roll="" className={cn("tnum whitespace-nowrap", className)}>
-      {at < 0 ? text : text.slice(0, at)}
+      {point < 0 ? figure : <>{figure.slice(0, point)}<span className="-mx-[0.13em]">.</span>{figure.slice(point + 1)}</>}
       {at >= 0 && <span className="ml-1 text-[0.5em] font-normal text-muted-foreground">{text.slice(at + 1)}</span>}
     </span>
   )
 }
 
-function Wake({ ids }: { ids: string[] }) {
-  const history = evenGrain(throughput(ids))
-  if (history.length < 2) {
-    return (
-      <div className="mt-4 max-sm:mt-2">
-        <div className="flex h-10 items-end sm:h-14">
-          <div className="w-full border-t border-dashed border-muted-foreground/40" />
-        </div>
-        <div className="mt-1 text-[11px] text-muted-foreground">{t("正在记录实时网速曲线…")}</div>
-      </div>
-    )
-  }
-  const top = Math.max(...history.flatMap((s) => [s.rx, s.tx]), 1)
-  const end = history[history.length - 1].at
-  type P = [number, number][]
-  const points = (pick: (s: { rx: number; tx: number }) => number): P =>
-    history.map((s) => [Math.max(0, 100 - ((end - s.at) / SPEED_WINDOW) * 100), 38 - (pick(s) / top) * 34])
-  const curve = (p: P) => {
-    let d = `M${p[0][0]},${p[0][1]}`
-    for (let i = 0; i < p.length - 1; i++) {
-      const [p0, p1, p2, p3] = [p[i - 1] ?? p[i], p[i], p[i + 1], p[i + 2] ?? p[i + 1]]
-      const lo = Math.min(p1[1], p2[1]), hi = Math.max(p1[1], p2[1])
-      const c1y = Math.min(hi, Math.max(lo, p1[1] + (p2[1] - p0[1]) / 6))
-      const c2y = Math.min(hi, Math.max(lo, p2[1] - (p3[1] - p1[1]) / 6))
-      d += ` C${p1[0] + (p2[0] - p0[0]) / 6},${c1y} ${p2[0] - (p3[0] - p1[0]) / 6},${c2y} ${p2[0]},${p2[1]}`
-    }
-    return d
-  }
-  const area = (p: P) => `${curve(p)} L100,40 L${p[0][0]},40 Z`
-  const rx = points((s) => s.rx), tx = points((s) => s.tx)
+const COLUMN = "min-w-0 sm:not-first:pl-5 lg:max-xl:not-first:pl-0"
+
+function columns(count: number, traffic: boolean) {
+  return cn(
+    "grid grid-cols-2 gap-x-4 sm:gap-x-0 sm:max-md:gap-x-3 lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8",
+    count === 4 ? "sm:grid-cols-[minmax(10.75rem,1.5fr)_1.3fr_1fr_1fr]"
+      : count === 3 ? traffic ? "sm:grid-cols-[minmax(10.75rem,1.5fr)_1.3fr_1fr]" : "sm:grid-cols-3"
+      : "sm:grid-cols-[1.5fr_1.3fr]",
+  )
+}
+
+function Stat({ label, children, foot }: {
+  label: string
+  children: React.ReactNode
+  foot?: React.ReactNode
+}) {
   return (
-    <div className="mt-4 max-sm:mt-2">
-      <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-10 w-full sm:h-14" aria-hidden>
-        <defs>
-          <linearGradient id="wake-rx" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="var(--rx)" stopOpacity="0.28" />
-            <stop offset="1" stopColor="var(--rx)" stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="wake-tx" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="var(--tx)" stopOpacity="0.2" />
-            <stop offset="1" stopColor="var(--tx)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path d={area(rx)} fill="url(#wake-rx)" />
-        <path d={area(tx)} fill="url(#wake-tx)" />
-        <path d={curve(rx)} fill="none" stroke="var(--rx)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-        <path d={curve(tx)} fill="none" stroke="var(--tx)" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
-      </svg>
-      <div className="mt-1 flex justify-between text-[11px] text-muted-foreground">
-        <span>{t("十分钟窗口")}</span>
-        <span className="inline-flex items-center gap-3">
-          <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 rounded-full bg-rx" />{t("下行")}</span>
-          <span className="inline-flex items-center gap-1"><span className="h-0 w-3 border-t-[1.5px] border-dashed border-tx" />{t("上行")}</span>
-          <span>{t("现在")}</span>
-        </span>
-      </div>
+    <div className={cn(COLUMN, "sm:not-first:-ml-px sm:not-first:border-l lg:max-xl:not-first:ml-0 lg:max-xl:not-first:border-l-0")}>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-lg/tight font-medium sm:mt-1.5 [&_.tnum]:leading-none">{children}</dd>
+      {foot && <dd className={cn("tnum mt-1 text-xs text-muted-foreground", typeof foot === "string" && "truncate")}>{foot}</dd>}
     </div>
   )
 }
 
-function Stat({ label, children, foot, wide = false, row = false }: { label: string; children: React.ReactNode; foot?: React.ReactNode; wide?: boolean; row?: boolean }) {
+function InOut({ rx, tx, quiet }: { rx: number; tx: number; quiet?: string }) {
   return (
-    <div className={cn("min-w-0 sm:min-w-[8.5rem] sm:border-l sm:pl-5 sm:first:border-l-0 sm:first:pl-0", wide ? "sm:flex-[1.5]" : row ? "max-sm:col-start-2 max-sm:row-start-1 sm:flex-1" : "sm:flex-1")}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-lg/tight font-medium max-sm:text-[15px] sm:mt-1.5">{children}</dd>
-      {foot && <dd className="tnum mt-1 truncate text-xs text-muted-foreground max-sm:text-[11px] max-sm:whitespace-normal">{foot}</dd>}
-    </div>
+    <>
+      <span className="whitespace-nowrap">↓ <span>{bytes(rx)}</span></span>{" "}
+      <span className={cn("whitespace-nowrap max-[24rem]:block lg:max-xl:block md:ml-1.5", quiet)}>↑ <span>{bytes(tx)}</span></span>
+    </>
   )
+}
+
+const NAMED = 3
+const NAME_CONTROL = "cursor-pointer rounded-xs text-left underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+
+type NodeLink = { onOpen?: (id: string) => void; onPrefetch?: () => void }
+
+function NodeName({ node, onOpen, onPrefetch, block = false }: NodeLink & { node: Node; block?: boolean }) {
+  const { id, name } = node
+  const words = (
+    <span
+      className={cn("block", block ? "max-sm:line-clamp-2 max-sm:wrap-anywhere sm:truncate" : "truncate")}
+      data-tip={onOpen ? undefined : name}
+      data-tip-overflow={onOpen ? undefined : ""}
+    >
+      {name}
+    </span>
+  )
+  const shape = block ? "block max-w-full" : "block min-w-0 max-w-[16rem] text-foreground"
+  if (!onOpen) return <span className={shape}>{words}</span>
+  return (
+    <button
+      type="button"
+      onPointerEnter={onPrefetch}
+      onPointerDown={onPrefetch}
+      onFocus={onPrefetch}
+      onClick={() => onOpen(id)}
+      className={cn(shape, NAME_CONTROL, block ? "pointer-coarse:-my-2 pointer-coarse:py-2" : "pointer-coarse:-my-1.5 pointer-coarse:py-1.5")}
+      data-tip={t("查看 {name} 详情", { name })}
+    >
+      {words}
+    </button>
+  )
+}
+
+function showNodeList() {
+  const list = document.getElementById("nodes")
+  list?.focus({ preventScroll: true })
+  list?.scrollIntoView({ block: "start" })
 }
 
 function inOrder({ cny, usd, primary }: { cny: number; usd: number; primary: "CNY" | "USD" }) {
@@ -190,34 +196,41 @@ function pickHeroPeak(online: Node[], metric: HeroPeak): HeroPeakInfo | null {
   return best
 }
 
-function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
+function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: NodeLink & {
   nodes: Node[]
   cost: boolean
   rates: Rates
   primary: "CNY" | "USD"
   peak: HeroPeak
-  onOpen?: (id: string) => void
 }) {
   const online = nodes.filter((n) => n.online)
   const offline = nodes.filter((n) => !n.online && deployed(n))
   // Traffic adds up only the sites that show it, as their cards do.
   const metered = nodes.filter(showsTraffic)
+  const priced = nodes.filter((n) => n.sysConfig?.show_price !== false)
+  const expiring = nodes.filter((n) => n.sysConfig?.show_expire !== false)
   const add = (pick: (n: Node) => number) => metered.reduce((total, n) => total + pick(n), 0)
   // Hidden only when every node's site hides it, so it does not blink out while nodes load.
   const showTraffic = nodes.length === 0 || metered.length > 0
+  const showExpiry = nodes.length === 0 || expiring.length > 0
+  const showCost = cost && (nodes.length === 0 || priced.length > 0)
   const history = throughput(nodes.map((n) => n.id))
   const now = history.at(-1) ?? { rx: 0, tx: 0 }
-  const busiest = pickHeroPeak(online, peak)
+  const wrong = headlines(nodes)
+  const busiest = wrong.length ? null : pickHeroPeak(online, peak)
+  const link = { onOpen, onPrefetch }
+  const grid = columns(Number(showTraffic) + Number(showExpiry) + (showCost ? 2 : 0), showTraffic)
 
-  const spend = sum(nodes.flatMap((n) => {
+  const spend = sum((showCost ? priced : []).flatMap((n) => {
     const amount = monthly(n)
     return amount === null ? [] : [{ amount, currency: n.currency }]
   }), rates)
-  const left = sum(nodes.flatMap((n) => {
+  const left = sum((showCost ? priced : []).flatMap((n) => {
+    if (n.sysConfig?.show_expire === false) return []
     const amount = remaining(n, daysLeft(n))
     return amount === null ? [] : [{ amount, currency: n.currency }]
   }), rates)
-  const next = nodes
+  const next = expiring
     .flatMap((n) => {
       const days = daysLeft(n)
       return days === null ? [] : [{ node: n, days }]
@@ -230,8 +243,11 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
 
   return (
     <div data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="min-w-0">
-      <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground max-sm:gap-y-1 max-sm:text-xs">
-        <span className="inline-flex h-7 items-center gap-2 rounded-full border bg-card/80 px-3 shadow-xs">
+      <div className={cn(
+        "flex items-center gap-x-3 gap-y-2 text-sm text-muted-foreground sm:gap-x-4 pointer-coarse:gap-y-3",
+        busiest ? "max-[25rem]:flex-wrap" : "flex-wrap",
+      )}>
+        <span className="inline-flex h-7 shrink-0 items-center gap-2 rounded-full border bg-card/80 px-3 shadow-xs">
           <span className={cn("size-2 rounded-full", offline.length ? "bg-hot" : "bg-online")} />
           <span>
             <span className="tnum text-foreground">{online.length}</span>
@@ -239,21 +255,25 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
             {offline.length > 0 && <span className="text-hot"> · {t("{n} 台离线", { n: offline.length })}</span>}
           </span>
         </span>
+        {wrong.slice(0, NAMED).map(({ node, found }) => (
+          <span key={node.id} className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2">
+            <NodeName node={node} {...link} />
+            <span className="tnum min-w-0">
+              {found.map(({ text, tone }, i) => (
+                <span key={text} className={tone === "hot" ? "text-hot" : "text-warn"}>{i > 0 && " · "}{text}</span>
+              ))}
+            </span>
+          </span>
+        ))}
+        {wrong.length > NAMED && (
+          <button type="button" onClick={showNodeList} className={cn(NAME_CONTROL, "tnum pointer-coarse:-my-1.5 pointer-coarse:py-1.5")}>
+            {t("另有 {n} 台有问题", { n: wrong.length - NAMED })}
+          </button>
+        )}
         {busiest && (
-          <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+          <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-1 max-[25rem]:w-full">
             <span className="shrink-0">{busiest.label}</span>
-            {onOpen ? (
-              <button
-                type="button"
-                onClick={() => onOpen(busiest.node.id)}
-                className="min-w-0 max-w-[16rem] cursor-pointer truncate text-foreground underline-offset-4 hover:underline"
-                data-tip={t("查看 {name} 详情", { name: busiest.node.name })}
-              >
-                {busiest.node.name}
-              </button>
-            ) : (
-              <span className="min-w-0 max-w-[16rem] truncate text-foreground">{busiest.node.name}</span>
-            )}
+            <NodeName node={busiest.node} {...link} />
             {busiest.rx !== undefined && busiest.tx !== undefined ? (
               <span
                 className="tnum inline-flex shrink-0 items-center gap-2 self-center whitespace-nowrap text-foreground"
@@ -275,73 +295,59 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
             )}
           </span>
         )}
-      </p>
+      </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:mt-7 sm:flex sm:flex-wrap sm:gap-x-12 sm:gap-y-4">
+      <div className={cn(grid, "mt-4 gap-y-4 sm:mt-7")}>
         {[
           { label: tk("实时下行"), value: now.rx, Icon: InIcon, tone: "text-rx" },
           { label: tk("实时上行"), value: now.tx, Icon: OutIcon, tone: "text-tx" },
         ].map(({ label, value, Icon, tone }) => (
-          <div key={label}>
+          <div key={label} className={COLUMN}>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Icon className={cn("size-3.5", tone)} />
               {t(label)}
             </div>
-            <RollingFigure value={value} format={rate} className="mt-1.5 block text-[clamp(1.375rem,7vw,1.875rem)]/none font-medium tracking-tight sm:text-5xl/none" />
+            <RollingFigure value={value} format={rate} className="mt-1.5 block text-[clamp(1.375rem,7vw,1.875rem)]/none font-medium tracking-tight sm:text-4xl/none md:text-5xl/none" />
           </div>
         ))}
       </div>
-      <Wake ids={nodes.map((n) => n.id)} />
+      <HeroWake series={history} />
 
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
+      <dl className={cn(grid, "mt-5 gap-y-3 sm:mt-8 sm:gap-y-6")}>
         {showTraffic && (
-          <Stat wide label={t("本月流量")} foot={
-            <>
-              {t("累计")} <span className="whitespace-nowrap">↓{bytes(add((n) => n.total_rx))}</span>{" "}
-              <span className="whitespace-nowrap">↑{bytes(add((n) => n.total_tx))}</span>
-            </>
-          }>
-            <span className="tnum whitespace-nowrap">↓ {bytes(add((n) => n.month_rx))}</span>
-            <span className="tnum ml-3 whitespace-nowrap max-sm:ml-1.5 text-muted-foreground">↑ {bytes(add((n) => n.month_tx))}</span>
+          <Stat label={t("本月流量")} foot={<>{t("累计")} <InOut rx={add((n) => n.total_rx)} tx={add((n) => n.total_tx)} /></>}>
+            <span className="tnum max-sm:text-base/none">
+              <InOut rx={add((n) => n.month_rx)} tx={add((n) => n.month_tx)} quiet="text-muted-foreground" />
+            </span>
           </Stat>
         )}
-        {cost && (
+        {showExpiry && <Stat
+          label={t("最近到期")}
+          foot={next ? (
+            <span className="block font-sans">
+              <NodeName node={next.node} {...link} block />
+            </span>
+          ) : t("都没有到期日")}
+        >
+          {next ? (
+            <span className={cn("tnum", next.days < 0 ? "text-hot" : next.days <= 7 && "text-warn")}>
+              {next.days < 0 ? t("已过期 {n} 天", { n: -next.days }) : next.days === 0 ? t("今天到期") : t("{n} 天后", { n: next.days })}
+            </span>
+          ) : "—"}
+        </Stat>}
+        {showCost && (
           <Stat label={t("月均支出")} foot={spend.count ? spent.second : t("还没有填写价格")}>
             <span className="tnum">{spend.count ? spent.first : "—"}</span>
           </Stat>
         )}
-        {cost && (
+        {showCost && (
           <Stat label={t("剩余价值")} foot={left.count ? kept.second : t("没有可折算的")}>
             <span className="tnum">{left.count ? kept.first : "—"}</span>
           </Stat>
         )}
-        <Stat
-          row={showTraffic}
-          label={t("最近到期")}
-          foot={
-            next ? (
-              <span className={next.days < 0 ? "text-hot" : next.days <= 7 ? "text-warn" : undefined}>
-                {next.days < 0 ? t("已过期 {n} 天", { n: -next.days }) : next.days === 0 ? t("今天到期") : t("{n} 天后", { n: next.days })}
-              </span>
-            ) : t("都没有到期日")
-          }
-        >
-          {next && onOpen ? (
-            <button
-              type="button"
-              onClick={() => onOpen(next.node.id)}
-              className="block max-w-full cursor-pointer truncate text-left underline-offset-4 hover:underline"
-              data-tip={t("查看 {name} 详情", { name: next.node.name })}
-            >
-              {next.node.name}
-            </button>
-          ) : (
-            <span className="block truncate" data-tip={next?.node.name} data-tip-overflow="">{next ? next.node.name : "—"}</span>
-          )}
-        </Stat>
       </dl>
 
-      {cost && (spend.count > 0 || left.count > 0) && (
+      {showCost && (spend.count > 0 || left.count > 0) && (
         <p className="tnum mt-5 max-sm:mt-2 text-[11px] text-muted-foreground">
           {t("汇率")} 1 USD = ¥{(usd ?? 0).toFixed(4)} · {rates.live ? t("{date} 更新", { date: rates.date.slice(5) }) : t("参考值，未取到当日汇率")}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&
@@ -352,12 +358,11 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen }: {
   )
 }
 
-export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, cost, rates, primary, peak = "cpu" }: {
+export const Hero = memo(function Hero({ nodes, scope, region, onRegion, onOpen, onPrefetch, summary, globe, cost, rates, primary, peak = "cpu" }: NodeLink & {
   nodes: Node[]
   scope: Node[]
   region: string | null
   onRegion: (code: string | null) => void
-  onOpen?: (id: string) => void
   summary: boolean
   globe: boolean
   cost: boolean
@@ -369,14 +374,16 @@ export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, c
   if (!summary && !showGlobe) return <div className="h-24" />
   return (
     <section
+      aria-label={t("概览")}
       data-scene-overview=""
+      data-no-globe={showGlobe ? undefined : ""}
       className={cn(
         "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-3 px-4 pt-4 pb-8 max-sm:pt-2 max-sm:pb-4 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:pb-16 [.tall-scene_&]:min-[30rem]:pb-20 [.tall-scene_&]:sm:pb-28 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-32",
         summary && showGlobe && "lg:grid-cols-[minmax(0,1fr)_auto]",
       )}
     >
-      {summary && <Overview nodes={nodes} cost={cost} rates={rates} primary={primary} peak={peak} onOpen={onOpen} />}
+      {summary && <Overview nodes={nodes} cost={cost} rates={rates} primary={primary} peak={peak} onOpen={onOpen} onPrefetch={onPrefetch} />}
       {showGlobe && <Regions nodes={scope} selected={region} onPick={onRegion} />}
     </section>
   )
-}
+})

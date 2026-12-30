@@ -80,7 +80,7 @@ describe("PingSummaryLines (detail page latency)", () => {
 
 vi.mock("@/lib/cfsmApi", async (orig) => ({
   ...(await orig<typeof import("@/lib/cfsmApi")>()),
-  fetchServerHistory: () => new Promise(() => {}),
+  fetchServerHistory: vi.fn(() => new Promise(() => {})),
 }))
 
 describe("NodeDetail latency fact", () => {
@@ -110,6 +110,100 @@ describe("NodeDetail latency fact", () => {
     price: "", billing_cycle: "", currency: "", expire_date: "",
     ping_ct: 30, ping_cu: 40, ping_cm: 50, ping_bd: 60, loss_ct: 0, loss_cu: 0, loss_cm: 0, loss_bd: 0,
   } as unknown as Server
+
+  const mountDetail = (over: Partial<Server>, show = true) => {
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = dom.createRoot(host)
+    const onTab = vi.fn()
+    const node = adapter.serverToNode({ ...server, price: "6", billing_cycle: "monthly", currency: "USD", ...over })
+    act(() => root.render(
+      <card.PingConfig.Provider value={{ show, probes: "cu,ct", layout: "rows", style: "blocks", emptyMode: "compact" }}>
+        <detail.NodeDetail
+          node={node} allowLongHistory={false} price tab="latency" onTab={onTab}
+          rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }} primary="CNY"
+          turnstileEnabled={false} onUnauthorized={() => {}} onForbidden={() => {}}
+        />
+      </card.PingConfig.Provider>,
+    ))
+    return { host, onTab, done: () => act(() => root.unmount()) }
+  }
+
+  it.each(["2099-12-01", "2020-01-01"])("hides traffic totals and derived expiry for %s", (expire_date) => {
+    const { host, done } = mountDetail({ expire_date, sysConfig: { show_tf: false, show_expire: false } })
+    expect(host.textContent).toContain("US$6.00")
+    expect(host.textContent).not.toMatch(/剩余价值|已过期|到期|本期流量|累计流量|流量重置/)
+    expect(host.textContent).toContain("实时速率")
+    done()
+  })
+
+  it("keeps offline history and routes without stale live readings", () => {
+    const { host, done } = mountDetail({ last_updated: Date.now() - 3600000, route_ct: "CTGNet" })
+    expect(host.textContent).toContain("CTGNet")
+    expect(host.textContent).toContain("累计流量")
+    expect(host.textContent).not.toMatch(/实时速率|负载|Swap \/ 连接/)
+    expect(host.querySelector("[data-probe]")).toBeNull()
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("网络延迟")
+    done()
+  })
+
+  it("redirects a hidden latency tab to resources and keeps the route badge", () => {
+    const { host, onTab, done } = mountDetail({ route_ct: "CTGNet" }, false)
+    expect(onTab).toHaveBeenCalledWith("resources")
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(1)
+    expect(host.querySelector('[role="tab"]')?.textContent).toBe("资源")
+    expect(host.querySelector("[data-probe]")).toBeNull()
+    expect(host.textContent).toContain("CTGNet")
+    done()
+  })
+
+  it("orders recorded probes by key, even for duplicate per-node names", () => {
+    const all = adapter.getCfsmCarriers(null, { custom_ct: "同名", custom_cu: "同名" })
+    const ids = (pref: string) => card.selectCarriers(all, pref).map((c) => c.id)
+    expect(ids("")).toEqual([1, 2, 3, 4])
+    expect(ids("cu,ct,node_4")).toEqual([2, 1, 8])
+    expect(ids("node_1,*")).toEqual([5, 1, 2, 3, 4, 6, 7, 8])
+    expect(card.selectCarriers(all.slice(2), "ct")).toEqual([])
+  })
+
+  it("filters cached history by preference and resets hidden legends without another request", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    const fetchHistory = vi.mocked(fetchServerHistory)
+    fetchHistory.mockClear()
+    fetchHistory.mockResolvedValueOnce({ data: [
+      { timestamp: Date.now() - 60_000, ping_ct: 15, ping_cu: 30, ping_node_1: 0 },
+      { timestamp: Date.now(), ping_ct: 16, ping_cu: 31, ping_node_1: 0 },
+    ], status: 200, baseUrl: "" })
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = dom.createRoot(host)
+    const node = adapter.serverToNode({ ...server, ping_names: { custom_cu: "广东联通", node_1: "入口" } })
+    const render = async (probes: string) => {
+      await act(async () => root.render(
+        <card.PingConfig.Provider value={{ show: true, probes, layout: "rows", style: "blocks", emptyMode: "compact" }}>
+          <detail.NodeDetail
+            node={node} allowLongHistory={false} price tab="latency"
+            rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }} primary="CNY"
+            turnstileEnabled={false} onUnauthorized={() => {}} onForbidden={() => {}}
+          />
+        </card.PingConfig.Provider>,
+      ))
+    }
+    const legends = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tabpanel"] button[aria-pressed]')]
+    try {
+      await render("node_1,cu")
+      await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+      expect(legends().map((b) => b.textContent)).toEqual(["入口", "广东联通"])
+      act(() => legends()[0].click())
+      expect(legends()[0].getAttribute("aria-pressed")).toBe("false")
+      await render("node_1")
+      expect(legends().map((b) => b.textContent)).toEqual(["入口"])
+      expect(legends()[0].getAttribute("aria-pressed")).toBe("true")
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+    } finally {
+      act(() => root.unmount())
+    }
+  })
 
   it.each(["rows", "grid"] as const)("lays the latency out by the cards' %s layout, in a sized column", (layout) => {
     const host = document.createElement("div")

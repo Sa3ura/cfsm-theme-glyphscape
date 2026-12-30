@@ -3,7 +3,7 @@ import { createContext, memo, useContext, useId, useLayoutEffect, useMemo, useRe
 import { InIcon, OutIcon } from "@/components/icons"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { evenGrain, nodeThroughput, SPEED_GAP, type Node } from "@/lib/api"
-import { getCfsmCarriers, isProbeHiddenValue } from "@/lib/cfsmAdapter"
+import { getCfsmCarriers, isProbeHiddenValue, type CfsmCarrierMeta } from "@/lib/cfsmAdapter"
 import { rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { blockTier, MID_MS, SLOW_MS } from "@/lib/latency"
@@ -150,8 +150,7 @@ export function probeTerms(wanted: string): string[] {
  * so a node reporting none of them draws none; a hand-written list that names
  * nothing it reports falls back to the first three.
  */
-function selectProbes(node: Node, wanted: string) {
-  const candidates = probeCandidates(node)
+export function selectCarriers(candidates: CfsmCarrierMeta[], wanted: string) {
   if (!candidates.length) return candidates
 
   const terms = probeTerms(wanted)
@@ -190,7 +189,7 @@ export function availableProbes(nodes: readonly Node[]): { key: string; name: st
  */
 export function maxProbeLines(nodes: readonly Node[], wanted: string): number {
   let most = 0
-  for (const n of nodes) most = Math.max(most, selectProbes(n, wanted).length)
+  for (const n of nodes) most = Math.max(most, selectCarriers(probeCandidates(n), wanted).length)
   return most
 }
 
@@ -201,7 +200,7 @@ export function buildNodeProbeLines(node: Node, wanted: string): ProbeLine[] {
   const pingWindow = allowWindowBlocks ? rawPingWindow : []
   const lossWindow = allowWindowBlocks && Array.isArray(node.cfsmLoss) ? node.cfsmLoss : []
 
-  const selected = selectProbes(node, wanted)
+  const selected = selectCarriers(probeCandidates(node), wanted)
   if (!selected.length) return []
 
   const routeByKey = new Map(node.routes.map((r) => [r.key, r]))
@@ -998,17 +997,17 @@ function GridRouteReading({ line, color, summary, value = line.latest, showLoss 
   )
 }
 
-function ProbeLabel({ line, rowsNameMax = "max-w-[4.5rem]", color }: {
+function ProbeLabel({ line, blocks = false, color }: {
   line: ProbeLine
-  rowsNameMax?: string
+  blocks?: boolean
   color?: string
 }) {
   return (
     <>
-      <span className={cn("truncate", line.route && cn("shrink-0", rowsNameMax))} style={{ color }}>
+      <span className={cn("truncate", line.route && (blocks ? "max-w-[3.25rem]" : "max-w-[4.5rem] shrink-0"))} style={{ color }}>
         {line.name}
       </span>
-      {line.route && <RouteBadge route={line.route} compact />}
+      {line.route && <RouteBadge route={line.route} compact className={blocks ? "max-w-[min(4rem,60%)] shrink-0" : undefined} />}
     </>
   )
 }
@@ -1051,27 +1050,22 @@ function ProbeRow({
   line,
   hours,
   realtimeOnly = false,
-  wideLabel = false,
 }: {
   line: ProbeLine
   hours: number
   realtimeOnly?: boolean
-  wideLabel?: boolean
 }) {
   const summary = probeSummary(line, hours, realtimeOnly)
 
   return (
     <div
-      className={cn(
-        "grid min-h-[1.125rem] items-center gap-2 text-xs",
-        wideLabel ? "grid-cols-[minmax(0,7.5rem)_minmax(4rem,1fr)_4.75rem]" : "grid-cols-[4.25rem_minmax(0,1fr)_5.25rem]",
-      )}
+      className="col-span-full grid min-h-[1.125rem] grid-cols-subgrid items-center text-xs"
     >
       <span
         className="flex min-w-0 items-center gap-1 text-muted-foreground transition-colors group-hover/ping:text-foreground"
         data-tip={`${line.name}${line.route ? ` (${line.route.value})` : ""} · ${summary}`}
       >
-        <ProbeLabel line={line} rowsNameMax="max-w-[min(3.25rem,55%)]" />
+        <ProbeLabel line={line} blocks />
       </span>
       <ProbeBlocks line={line} realtimeOnly={realtimeOnly} className="h-2.5" />
       <span className={cn("tnum text-right whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
@@ -1202,15 +1196,23 @@ export const CardPing = memo(function CardPing({ node, onOpen }: { node: Node; o
             ))}
           </div>
         ) : (
-          lines.map((l) => (
-            <ProbeRow
-              key={l.key}
-              line={alignProbeLineForBlocks(l, node.last_seen)}
-              hours={hours}
-              realtimeOnly={realtimeOnly}
-              wideLabel={hasInlineRoutes}
-            />
-          ))
+          // Share the widest reading across rows, leaving room for the full
+          // route badge without reserving a loss percentage on healthy nodes.
+          <div className={cn(
+            "grid gap-x-2 gap-y-1.5",
+            hasInlineRoutes
+              ? "grid-cols-[minmax(0,7.5rem)_minmax(3.25rem,1fr)_max-content]"
+              : "grid-cols-[4.25rem_minmax(0,1fr)_max-content]",
+          )}>
+            {lines.map((l) => (
+              <ProbeRow
+                key={l.key}
+                line={alignProbeLineForBlocks(l, node.last_seen)}
+                hours={hours}
+                realtimeOnly={realtimeOnly}
+              />
+            ))}
+          </div>
         )}
         {extraRoutes.length > 0 && <RouteStrip routes={extraRoutes} compact className="pt-1" />}
       </div>
@@ -1299,9 +1301,9 @@ export function PingSummaryLines({ lines, layout = "rows", onClick }: { lines: P
   const paired = layout === "grid" && lines.length > 1
   const content = lines.map((l, i) => (
     <span key={l.key} data-probe={l.key} className="contents">
-      <span className={cn("min-w-0 pr-3 text-left [overflow-wrap:anywhere] text-muted-foreground", paired && i % 2 === 1 && "@md:pl-6")}>
-        {l.name}
-        {l.route && <RouteBadge route={l.route} compact className="ml-1 align-middle" />}
+      <span className={cn("flex min-w-0 flex-wrap items-center gap-y-0.5 pr-3 text-left text-muted-foreground max-sm:pr-1.5", paired && i % 2 === 1 && "@md:pl-6")}>
+        <span className="min-w-0 max-w-full truncate" data-tip={l.name} data-tip-overflow="">{l.name}</span>
+        {l.route && <RouteBadge route={l.route} compact className="ml-1" />}
       </span>
       <span className="text-right whitespace-nowrap">
         {l.loss === null ? (

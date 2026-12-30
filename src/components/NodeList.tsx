@@ -1,4 +1,4 @@
-import { useContext, useSyncExternalStore } from "react"
+import { useContext } from "react"
 
 import { PingConfig, type OpenNode } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
@@ -13,18 +13,6 @@ import type { Rates } from "@/lib/cost"
 import { NO_FILTERS, STATUSES, type Filters, type Status } from "@/lib/filter"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-
-const WIDE = matchMedia("(min-width: 1280px)")
-
-function useWide() {
-  return useSyncExternalStore(
-    (notify) => {
-      WIDE.addEventListener("change", notify)
-      return () => WIDE.removeEventListener("change", notify)
-    },
-    () => WIDE.matches,
-  )
-}
 
 export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filters, onFilters, onOpen, onPrefetch, toolbar, showGroups = true, price, ping, rates, primary, view, onView }: {
   counts: Record<Status, number>
@@ -53,9 +41,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
     ...groups.map((g) => [g, g, nodes.filter((n) => n.group === g).length] as const),
     ...(ungrouped && groups.length ? [["", t("未分组"), ungrouped] as const] : []),
   ]
-  const priced = price && nodes.some((n) => n.price > 0)
-  const remarks = shown.some((n) => n.public_remark)
-  const wide = useWide()
+  const priced = price && nodes.some((n) => n.price > 0 && n.sysConfig?.show_price !== false)
   const { emptyMode } = useContext(PingConfig)
   const regionNodeBase = filters.region
     ? nodes.find((n) => (n.country ?? "").toUpperCase() === filters.region)?.apiBase
@@ -63,7 +49,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 max-sm:gap-x-2 max-sm:gap-y-2">
         <h2 className="flex items-baseline gap-2 text-base font-medium">
           {t("节点")}
           <span className="tnum text-sm font-normal text-muted-foreground">
@@ -93,7 +79,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
             type="button"
             onClick={() => onFilters({ ...filters, region: null })}
             data-tip={t("清除地区筛选")}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-foreground/50 bg-secondary px-2.5 text-xs text-foreground transition-colors hover:border-foreground/70 max-sm:h-9 max-sm:px-3"
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-foreground/50 bg-secondary px-2.5 text-xs text-foreground transition-colors hover:border-foreground/70 max-sm:h-9 max-sm:px-2 max-[360px]:gap-1 max-[360px]:px-1.5"
           >
             <Flag code={filters.region} apiBase={regionNodeBase} className="h-2.5 w-3.5 rounded-[2px]" />
             {countryName(filters.region)}
@@ -110,7 +96,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
                   aria-pressed={on}
                   onClick={() => onFilters({ ...filters, status: on ? null : key })}
                   className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors max-sm:h-9 max-sm:px-3",
+                    "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors max-sm:h-9 max-sm:px-2 max-[360px]:gap-1 max-[360px]:px-1.5",
                     on
                       ? "border-foreground/50 bg-secondary text-foreground"
                       : "text-muted-foreground hover:border-ring hover:text-foreground",
@@ -151,9 +137,18 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
             {narrowed ? t("换个关键词或筛选条件，或清除筛选看全部 {n} 台。", { n: nodes.length }) : undefined}
           </EmptyState>
         </div>
-      ) : view === "table" && wide ? (
+      ) : view === "table" ? (
         <div onPointerEnter={onPrefetch} onFocus={onPrefetch}>
-          <NodeTable nodes={shown} price={priced} ping={ping} rates={rates} primary={primary} onOpen={onOpen} />
+          <NodeTable
+            sort={filters.sort}
+            onSort={(sort) => onFilters({ ...filters, sort })}
+            nodes={shown}
+            price={priced}
+            ping={ping}
+            rates={rates}
+            primary={primary}
+            onOpen={onOpen}
+          />
         </div>
       ) : (
         <div
@@ -165,7 +160,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
           onFocus={onPrefetch}
         >
           {shown.map((n) => (
-            <NodeCard key={n.id} node={n} price={priced} remarks={remarks} rates={rates} primary={primary} onOpen={onOpen} />
+            <NodeCard key={n.id} node={n} price={priced} rates={rates} primary={primary} onOpen={onOpen} />
           ))}
         </div>
       )}

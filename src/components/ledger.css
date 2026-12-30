@@ -1,0 +1,68 @@
+.ledger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.ledger-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) 2.625rem 3.75rem;
+  column-gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+/* Billing has no meter or reset badge. Leave the space to the two amounts. */
+.ledger-price {
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 1rem;
+  align-items: baseline;
+}
+
+.ledger-label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--muted-foreground);
+}
+
+.ledger-track {
+  height: 0.25rem;
+}
+
+.ledger-value {
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ledger-content {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+
+.ledger-flow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+}
+
+.ledger-end {
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+@container (max-width: 15rem) {
+  .ledger-row {
+    column-gap: 0.375rem;
+  }
+
+  .ledger-flow {
+    flex-wrap: wrap;
+  }
+}

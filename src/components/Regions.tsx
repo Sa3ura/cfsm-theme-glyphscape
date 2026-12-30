@@ -65,10 +65,12 @@ function useNarrow() {
  * nodes first. Either narrows the list to a country, and the same press again
  * lets go of it. The fish swim round it (`data-pond-avoid`).
  */
-export function Regions({ nodes, selected, onPick }: {
+export function Regions({ nodes, selected, onPick, globe = true, chips = true }: {
   nodes: Node[]
   selected: string | null
   onPick: (code: string | null) => void
+  globe?: boolean
+  chips?: boolean
 }) {
   const [all, setAll] = useState(false)
   const phone = useNarrow()
@@ -90,11 +92,11 @@ export function Regions({ nodes, selected, onPick }: {
   // A country this theme has no place for still has its chip; it only lacks a marker.
   const markers = useMemo(
     () =>
-      regions.flatMap<Marker>((r) => {
+      globe ? regions.flatMap<Marker>((r) => {
         const place = placeOf(r.code)
         return place ? [{ ...r, lat: place[0], lon: place[1] }] : []
-      }),
-    [regions],
+      }) : [],
+    [globe, regions],
   )
 
   // One more than the limit is listed whole: a chip saying "+1" would take the
@@ -108,8 +110,8 @@ export function Regions({ nodes, selected, onPick }: {
 
   return (
     <div data-pond-avoid="" data-sky-ignore="" className="flex min-w-0 flex-col items-center gap-1 sm:gap-4 lg:w-[28.5rem]">
-      <GlobeBoundary markers={markers} selected={selected} onPick={onPick} />
-      {regions.length > 0 && (
+      {globe && <GlobeBoundary markers={markers} selected={selected} onPick={onPick} />}
+      {chips && regions.length > 0 && (
         // Below sm, one row that scrolls sideways (bleeding to the screen's
         // edges, so a chip cut off there says there are more), rather than
         // three or four wrapped rows pushing the first card further down.

@@ -5,6 +5,7 @@ import { LiveStatus } from "@/components/LiveStatus"
 import { maxProbeLines, PingConfig, usePingRanks } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
+import { Regions } from "@/components/Regions"
 import { Hero } from "@/components/Hero"
 import { NodeHead } from "@/components/NodeCard"
 import { NodeList } from "@/components/NodeList"
@@ -235,6 +236,12 @@ function useNodeRoute() {
   }, [])
 
   return [route.id, route.tab, go, setTab] as const
+}
+
+const STACKED = matchMedia("(max-width: 1023px)")
+function subscribeStacked(notify: () => void) {
+  STACKED.addEventListener("change", notify)
+  return () => STACKED.removeEventListener("change", notify)
 }
 
 const DARK_MEDIA = matchMedia("(prefers-color-scheme: dark)")
@@ -499,6 +506,8 @@ export default function App() {
     () => (query ? narrow(sorted, { ...filters, group: effectiveGroup, sort: effectiveSort, query: "" }, pingRanks).shown : view.shown),
     [sorted, filters, effectiveGroup, effectiveSort, query, pingRanks, view.shown],
   )
+  const stacked = useSyncExternalStore(subscribeStacked, () => STACKED.matches)
+  const splitRegions = config.show_globe && stacked && view.inGroup.some((n) => n.country)
   const pickRegion = useCallback((region: string | null) => setFilters((f) => ({ ...f, region })), [])
 
   useEffect(() => {
@@ -686,8 +695,9 @@ export default function App() {
                 onRegion={pickRegion}
                 onOpen={go}
                 summary={config.show_summary}
-                globe={config.show_globe}
-                cost={config.show_price && config.show_cost && sorted.some((n) => n.price > 0)}
+                globe={config.show_globe && !stacked}
+                onPrefetch={prefetchDetail}
+                cost={config.show_price && config.show_cost && sorted.some((n) => n.price > 0 && n.sysConfig?.show_price !== false)}
                 rates={rates}
                 primary={primary}
                 peak={config.hero_peak}
@@ -698,7 +708,7 @@ export default function App() {
 
         {/* Keyed on the language, like Hero above: their memoised parts re-read `t` on a switch.
             The header is not, so the settings panel stays open while the language changes. */}
-        <main key={lang} ref={listRef} id="nodes" tabIndex={-1} className="mx-auto w-full max-w-[1320px] flex-1 scroll-mt-4 space-y-5 px-4 pb-10 outline-none sm:px-6">
+        <main key={lang} ref={listRef} id="nodes" tabIndex={-1} className={cn("mx-auto w-full max-w-[1320px] flex-1 scroll-mt-4 space-y-5 px-4 pb-10 outline-none sm:px-6", open === null && "max-sm:space-y-3")}>
           {authRequired ? (
             <PrivateAuthGate apiBase={getApiBases()[0]} />
           ) : turnstileRequired ? (
@@ -749,26 +759,41 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <NodeList
-                  nodes={sorted}
-                  groups={view.groups}
-                  ungrouped={view.ungrouped}
-                  group={view.group}
-                  shown={view.shown}
-                  counts={view.counts}
-                  filters={filters}
-                  onFilters={setFilters}
-                  onOpen={go}
-                  onPrefetch={prefetchDetail}
-                  toolbar={config.show_toolbar}
-                  showGroups={config.show_groups}
-                  price={config.show_price}
-                  ping={config.show_ping}
-                  rates={rates}
-                  primary={primary}
-                  view={layout}
-                  onView={setLayout}
-                />
+                <>
+                  {splitRegions && <Regions nodes={view.inGroup} selected={view.region} onPick={pickRegion} globe={false} />}
+                  <NodeList
+                    nodes={sorted}
+                    groups={view.groups}
+                    ungrouped={view.ungrouped}
+                    group={view.group}
+                    shown={view.shown}
+                    counts={view.counts}
+                    filters={filters}
+                    onFilters={setFilters}
+                    onOpen={go}
+                    onPrefetch={prefetchDetail}
+                    toolbar={config.show_toolbar}
+                    showGroups={config.show_groups}
+                    price={config.show_price}
+                    ping={config.show_ping}
+                    rates={rates}
+                    primary={primary}
+                    view={layout}
+                    onView={setLayout}
+                  />
+                  {splitRegions && (
+                    <Regions
+                      nodes={view.inGroup}
+                      selected={view.region}
+                      chips={false}
+                      onPick={(region) => {
+                        pickRegion(region)
+                        listRef.current?.focus({ preventScroll: true })
+                        listRef.current?.scrollIntoView({ block: "start" })
+                      }}
+                    />
+                  )}
+                </>
               )}
             </>
           )}
