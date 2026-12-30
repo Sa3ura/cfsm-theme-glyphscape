@@ -71,6 +71,20 @@ describe('CfsmWsManager liveness', () => {
     expect(status.at(-1)).toBe(false)
   })
 
+  it('keeps independent name updates received during the same render interval', () => {
+    const flush = vi.fn()
+    const { m } = manager({ onBatchFlush: flush })
+    m.start([target])
+    const ws = latest()
+    ws.open()
+    const samples = [{ ping_names: { custom_ct: 'A' } }, { ping_names: { node_4: 'B' } }, { ping_ct: 12 }]
+      .map(data => ({ ts: Date.now(), data }))
+    ws.onmessage?.({ data: JSON.stringify({ type: 'batchUpdate', updates: [{ serverId: 'a', samples }] }) })
+    vi.advanceTimersByTime(1000)
+    expect(flush.mock.calls[0][1].get('a')).toMatchObject({ ping_names: { custom_ct: 'A', node_4: 'B' }, ping_ct: 12 })
+    m.stop()
+  })
+
   it('ticks only while a socket is open', () => {
     const { m, ticks } = manager()
     m.start([target])

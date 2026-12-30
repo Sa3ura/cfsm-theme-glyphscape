@@ -55,7 +55,7 @@ export function liveSample(node: Node): LiveSample | null {
   const s = node.cfsmServer
   const ts = normalizeTsMs(s.timestamp) || normalizeTsMs(s.last_updated)
   if (!ts) return null
-  const probes = getCfsmCarriers(node.siteConfig ?? null).flatMap((c): LiveProbe[] => {
+  const probes = getCfsmCarriers(node.siteConfig, s.ping_names).flatMap((c): LiveProbe[] => {
     const ping = s[c.pingField] as number | string | null | false | undefined
     if (isProbeHiddenValue(ping)) return []
     const latency = ping === null ? null : Math.max(0, Number(ping))
@@ -186,7 +186,7 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
       ...(withCounts ? { tcp: last.tcp, udp: last.udp, procs: last.procs } : {}),
     })
     for (const p of last.probes) {
-      probes[p.id] ??= p.name
+      probes[p.id] = p.name
       ping.push({ task_id: p.id, ts, latency: p.latency, loss: p.loss > 0 ? p.loss : undefined })
     }
   }

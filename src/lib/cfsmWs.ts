@@ -138,6 +138,12 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
   if (!sampleData || typeof sampleData !== 'object') return existing
   const next: Server = { ...existing }
   for (const [key, value] of Object.entries(sampleData)) {
+    // Live pushes are patches. A REST detail's sparse name map, in contrast,
+    // replaces the old one so removed overrides fall back to the site.
+    if (key === 'ping_names' && receivedAt && sampleData.ping_names) {
+      next.ping_names = { ...existing.ping_names, ...sampleData.ping_names }
+      continue
+    }
     if ((key.startsWith('route_') || key === 'unlock_meta') && (value === undefined || value === null)) {
       continue
     }
@@ -545,7 +551,11 @@ export class CfsmWsManager {
               if (!payload) continue
               const withTs = !payload.timestamp && s.ts ? { ...payload, timestamp: s.ts } : payload
               const prev = buf.get(upd.serverId)
-              buf.set(upd.serverId, prev ? { ...prev, ...withTs } : { ...withTs })
+              const patch = { ...prev, ...withTs }
+              if (prev?.ping_names && withTs.ping_names) {
+                patch.ping_names = { ...prev.ping_names, ...withTs.ping_names }
+              }
+              buf.set(upd.serverId, patch)
             }
           }
         }

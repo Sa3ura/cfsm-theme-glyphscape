@@ -198,8 +198,9 @@ export const LatencyChart = memo(function LatencyChart({
           const name = names.get(id)
           if (name === undefined) return null
           return (
-            <div key={key} className="whitespace-nowrap" style={{ color: style(id).stroke }}>
-              {name} <span className="text-foreground">{figure(row, key)}</span>
+            <div key={key} className="flex gap-1" style={{ color: style(id).stroke }}>
+              <span className="truncate">{name}</span>
+              <span className="shrink-0 whitespace-nowrap text-foreground">{figure(row, key)}</span>
             </div>
           )
         })}

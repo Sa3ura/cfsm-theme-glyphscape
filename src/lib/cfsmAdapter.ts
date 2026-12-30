@@ -3,13 +3,14 @@ import type {
   GpuItem,
   HistoryMetricRow,
   LatencyWindowPoint,
+  PingKey,
+  PingNames,
   Server,
   SiteConfig,
   SysConfig
 } from '@/types/cfsm'
 import type { Node } from './api'
-import { t } from './i18n'
-import { carrierName, extractServerRoutes } from './routeType'
+import { extractServerRoutes, resolvePingName } from './routeType'
 import { parseUnlock } from './unlock'
 
 const MB = 1024 * 1024
@@ -168,7 +169,8 @@ export function isProbeHiddenValue(v: number | string | null | false | undefined
 }
 
 export interface CfsmCarrierMeta {
-  key: 'ct' | 'cu' | 'cm' | 'bd' | 'node_1' | 'node_2' | 'node_3' | 'node_4'
+  key: PingKey
+  globalName: string
   id: number
   pingField: keyof Server
   lossField: keyof Server
@@ -176,23 +178,18 @@ export interface CfsmCarrierMeta {
   name: string
 }
 
-/** A custom probe node's name; the hub fills an unset one with `Node <n>`, shown here in the UI language. */
-function probeNodeName(n: number, configured?: string): string {
-  const name = String(configured ?? '').trim()
-  return !name || name === `Node ${n}` ? t('节点 {n}', { n }) : name
-}
+// Keys and numeric IDs, never display names, identify probes in charts and filters.
+const PING_KEYS: readonly PingKey[] = ['ct', 'cu', 'cm', 'bd', 'node_1', 'node_2', 'node_3', 'node_4']
 
-export function getCfsmCarriers(config?: Partial<SiteConfig> | null): CfsmCarrierMeta[] {
-  return [
-    { key: 'ct', id: 1, pingField: 'ping_ct', lossField: 'loss_ct', windowKey: 'ct', name: carrierName('ct', config?.custom_ct_name) },
-    { key: 'cu', id: 2, pingField: 'ping_cu', lossField: 'loss_cu', windowKey: 'cu', name: carrierName('cu', config?.custom_cu_name) },
-    { key: 'cm', id: 3, pingField: 'ping_cm', lossField: 'loss_cm', windowKey: 'cm', name: carrierName('cm', config?.custom_cm_name) },
-    { key: 'bd', id: 4, pingField: 'ping_bd', lossField: 'loss_bd', windowKey: 'bd', name: config?.custom_bd_name || 'BGP' },
-    { key: 'node_1', id: 5, pingField: 'ping_node_1', lossField: 'loss_node_1', windowKey: 'node_1', name: probeNodeName(1, config?.node_1_name) },
-    { key: 'node_2', id: 6, pingField: 'ping_node_2', lossField: 'loss_node_2', windowKey: 'node_2', name: probeNodeName(2, config?.node_2_name) },
-    { key: 'node_3', id: 7, pingField: 'ping_node_3', lossField: 'loss_node_3', windowKey: 'node_3', name: probeNodeName(3, config?.node_3_name) },
-    { key: 'node_4', id: 8, pingField: 'ping_node_4', lossField: 'loss_node_4', windowKey: 'node_4', name: probeNodeName(4, config?.node_4_name) }
-  ]
+export function getCfsmCarriers(config?: Partial<SiteConfig> | null, names?: PingNames | null): CfsmCarrierMeta[] {
+  return PING_KEYS.map((key, i): CfsmCarrierMeta => ({
+    key,
+    id: i + 1,
+    pingField: `ping_${key}`,
+    lossField: `loss_${key}`,
+    windowKey: key,
+    ...resolvePingName(key, config, names),
+  }))
 }
 
 export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null, siteName?: string): Node {
@@ -220,6 +217,17 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
   const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0
   const priced = Number.isFinite(rawPrice) && (rawPrice >= 0 || rawPrice === -1)
   const tagsList = parseTags(s.tags)
+  // Older Workers can supply the site's carrier labels only on the server list.
+  // Keep these fallbacks local to the mapped node, just like its route labels.
+  const sys = s.sysConfig
+  const probeConfig = sys?.custom_ct_name || sys?.custom_cu_name || sys?.custom_cm_name
+    ? {
+        ...siteConfig,
+        custom_ct_name: siteConfig?.custom_ct_name?.trim() || sys.custom_ct_name,
+        custom_cu_name: siteConfig?.custom_cu_name?.trim() || sys.custom_cu_name,
+        custom_cm_name: siteConfig?.custom_cm_name?.trim() || sys.custom_cm_name,
+      }
+    : siteConfig
 
   return {
     id: s._uid || s.id,
@@ -291,9 +299,9 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
     cfsmServer: s,
     cfsmPing: s.ping,
     cfsmLoss: s.loss,
-    routes: extractServerRoutes(s, siteConfig),
+    routes: extractServerRoutes(s, probeConfig),
     unlock: parseUnlock(s.unlock_meta),
-    siteConfig,
+    siteConfig: probeConfig,
     sysConfig: s.sysConfig as SysConfig | undefined
   }
 }
@@ -329,7 +337,7 @@ export function mapHistoryToGlyphscape(
   siteConfig?: Partial<SiteConfig> | null
 ): MappedHistory {
   const sorted = [...rows].sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
-  const carriers = getCfsmCarriers(siteConfig ?? node.siteConfig)
+  const carriers = getCfsmCarriers(siteConfig ?? node.siteConfig, node.cfsmServer.ping_names)
   const metrics = sorted.map((r) => ({
     ts: Math.floor(Number(r.timestamp || 0) / 1000),
     cpu: Math.max(0, Number(r.cpu ?? 0)),

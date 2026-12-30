@@ -10,7 +10,7 @@ import {
 import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
 import { getLang, t, tk } from "@/lib/i18n"
-import { mapHistoryToGlyphscape, ONLINE_THRESHOLD_MS, type MappedHistory } from "@/lib/cfsmAdapter"
+import { getCfsmCarriers, mapHistoryToGlyphscape, ONLINE_THRESHOLD_MS, type MappedHistory } from "@/lib/cfsmAdapter"
 import { addSample, isLiveRange, liveSample, withLive, type LiveHistory, type LiveSample } from "@/lib/liveHistory"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
@@ -281,16 +281,22 @@ export function NodeDetail({
   const minHeight = floor.key === floorKey ? floor.height : 0
   const m = node.metrics
 
+  // History is cached by node/range. A renamed or cleared probe must also
+  // update cached charts without another history request.
+  const probeNames = useMemo(
+    () => new Map(getCfsmCarriers(node.siteConfig, node.cfsmServer.ping_names).map((c) => [c.id, c.name])),
+    [node.siteConfig, node.cfsmServer.ping_names],
+  )
   const pingSeries = useMemo(
     () =>
       [...new Set((data?.ping ?? []).map((p) => p.task_id))]
         .map((id) => {
           const points = (data?.ping ?? []).filter((p) => p.task_id === id)
           const loss = data?.loss?.[id] ?? 0
-          return { id, name: data?.probes?.[id] ?? t("探测 {n}", { n: id }), points, loss }
+          return { id, name: probeNames.get(id) ?? data?.probes?.[id] ?? t("探测 {n}", { n: id }), points, loss }
         })
         .filter((s) => s.points.length > 0),
-    [data],
+    [data, probeNames],
   )
   const probeOrder = useMemo(() => pingSeries.map((s) => s.id), [pingSeries])
 
@@ -701,7 +707,7 @@ export function NodeDetail({
                     {(pingSeries.length > 1 ||
                       pingSeries.some((s) => s.loss > 0) ||
                       pingSeries.some((s) => routeByProbeId.has(s.id))) && (
-                      <div className={`flex flex-wrap items-center justify-center gap-1.5 ${pingSeries.length >= 4 ? "max-sm:grid max-sm:auto-rows-fr max-sm:grid-cols-2 max-sm:items-stretch" : ""}`}>
+                      <div className={`flex flex-wrap items-center justify-center gap-1.5 ${pingSeries.length >= 4 ? "max-sm:grid max-sm:grid-cols-2 max-sm:items-stretch" : ""}`}>
                         {pingSeries.map((s) => {
                           const shown = !hiddenProbes.includes(s.id)
                           const route = routeByProbeId.get(s.id)
@@ -713,15 +719,15 @@ export function NodeDetail({
                               onClick={() =>
                                 setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
                               }
-                              className={`inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2 text-xs transition-opacity max-sm:min-w-0 max-sm:flex-wrap max-sm:justify-center max-sm:gap-1 max-sm:py-1 sm:min-h-7 ${RING} ${
+                              className={`inline-flex min-h-9 min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5 rounded-md border px-2 text-xs transition-opacity max-sm:gap-1 max-sm:py-1 sm:min-h-7 ${RING} ${
                                 shown ? "" : "opacity-40"
                               }`}
                             >
                               <Swatch color={style(s.id).stroke} dash={denseProbes ? undefined : style(s.id).dash} />
-                              <span className="contents max-sm:block max-sm:min-w-0 max-sm:break-words">{s.name}</span>
+                              <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">{s.name}</span>
                               {route && <RouteBadge route={route} compact />}
                               {s.loss > 0 && (
-                                <span className="tnum opacity-60">
+                                <span className="tnum whitespace-nowrap opacity-60">
                                   {t("丢")} {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
                                 </span>
                               )}

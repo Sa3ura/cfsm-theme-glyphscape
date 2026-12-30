@@ -36,7 +36,14 @@ export interface SysConfig {
   custom_cm_name?: string
 }
 
+type CarrierKey = 'ct' | 'cu' | 'cm' | 'bd'
+type ExtraProbeKey = `node_${1 | 2 | 3 | 4}`
+export type PingKey = CarrierKey | ExtraProbeKey
+export type PingNameKey = `custom_${CarrierKey}` | ExtraProbeKey
+export type PingNames = Partial<Record<PingNameKey, string | null>>
+
 export interface Server {
+  ping_names?: PingNames | null
   id: string
   _uid?: string
   _apiBase?: string
