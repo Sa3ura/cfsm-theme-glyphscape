@@ -1,7 +1,8 @@
 import type { Node } from "./api.ts"
 import { countryName } from "./countries.ts"
 import { monthly } from "./cost.ts"
-import { daysUntil, percent } from "./format.ts"
+import { daysLeft, deployed, monthUsage, showsTraffic } from "./nodeStatus.ts"
+import { percent } from "./format.ts"
 import { tk } from "./i18n.ts"
 
 /** The orders the list can be put in. `default` is the operator's own. */
@@ -27,12 +28,12 @@ const RANK: Record<Exclude<SortKey, "default" | "name" | "ping">, (n: Node) => n
   mem: (n) => (n.metrics ? percent(n.metrics.mem_used, n.metrics.mem_total) : null),
   disk: (n) => (n.metrics ? percent(n.metrics.disk_used, n.metrics.disk_total) : null),
   traffic: (n) => {
-    const used = typeof n.month_used === "number" ? n.month_used : n.month_rx + n.month_tx
+    const used = monthUsage(n)
     return n.traffic_limit > 0 ? 1e6 + percent(used, n.traffic_limit) : used / 2 ** 50
   },
   speed: (n) => (n.metrics ? n.metrics.net_rx + n.metrics.net_tx : null),
   expiry: (n) => {
-    const days = n.expires_in !== undefined ? n.expires_in : daysUntil(n.expires_at)
+    const days = daysLeft(n)
     return days === null ? null : -days
   },
   price: (n) => monthly(n),
@@ -89,19 +90,21 @@ export const STATUSES = [
 export type Status = (typeof STATUSES)[number][0]
 
 export const TRAFFIC_WARN = 80
+export const HOT = 90
 const EXPIRY_WARN = 7
 
 export function hasStatus(n: Node, status: Status): boolean {
   switch (status) {
     case "offline":
-      return !n.online && (n.cpu_cores > 0 || n.mem_total > 0)
+      return !n.online && deployed(n)
     case "traffic": {
-      if (!(n.traffic_limit > 0)) return false
-      const used = typeof n.month_used === "number" ? n.month_used : n.month_rx + n.month_tx
+      if (!showsTraffic(n) || !(n.traffic_limit > 0)) return false
+      const used = monthUsage(n)
       return percent(used, n.traffic_limit) >= TRAFFIC_WARN
     }
     case "expiring": {
-      const days = n.expires_in !== undefined ? n.expires_in : daysUntil(n.expires_at)
+      if (n.sysConfig?.show_expire === false) return false
+      const days = daysLeft(n)
       return days !== null && days <= EXPIRY_WARN
     }
     case "private":

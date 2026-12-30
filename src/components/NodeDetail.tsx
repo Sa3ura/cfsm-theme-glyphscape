@@ -12,7 +12,7 @@ import { fetchServerHistory } from "@/lib/cfsmApi"
 import { getLang, t, tk } from "@/lib/i18n"
 import { getCfsmCarriers, mapHistoryToGlyphscape, ONLINE_THRESHOLD_MS, type MappedHistory } from "@/lib/cfsmAdapter"
 import { addSample, isLiveRange, liveSample, withLive, type LiveHistory, type LiveSample } from "@/lib/liveHistory"
-import { PingConfig, PingSummaryLines, buildNodeProbeLines } from "@/components/CardPing"
+import { PingConfig, PingSummaryLines, buildNodeProbeLines, selectCarriers } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { UnlockTable } from "@/components/UnlockBadges"
 import { convert, remaining, type Rates } from "@/lib/cost"
@@ -110,11 +110,19 @@ export function NodeDetail({
 }) {
   const ranges = useMemo(() => cfsmWindows(allowLongHistory), [allowLongHistory])
   const [localTab, setLocalTab] = useState<TabKey>(controlledTab ?? "resources")
-  const tab = controlledTab ?? localTab
+  const pingSettings = useContext(PingConfig)
+  const tabs = pingSettings.show ? TABS : TABS.slice(0, 1)
+  const requestedTab = controlledTab ?? localTab
+  const tab = pingSettings.show ? requestedTab : "resources"
   const setTab = useCallback((next: TabKey) => {
     setLocalTab(next)
     onTab?.(next)
   }, [onTab])
+
+  // Keep deep links and browser navigation in sync when latency is disabled.
+  useEffect(() => {
+    if (requestedTab !== tab) setTab(tab)
+  }, [requestedTab, tab, setTab])
 
   const [chartsMounted, setChartsMounted] = useState(false)
   useEffect(() => {
@@ -129,6 +137,7 @@ export function NodeDetail({
 
   const [smooth, setSmooth] = useState(false)
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
+  useEffect(() => setHiddenProbes((ids) => ids.length ? [] : ids), [node.id, pingSettings.probes, pingSettings.show])
   const cache = useRef<Partial<Record<TabKey, Loaded>>>({})
   const requests = useRef(new Map<string, Promise<MappedHistory | string>>())
   const [loaded, setLoaded] = useState<Partial<Record<TabKey, Loaded>>>({})
@@ -279,25 +288,23 @@ export function NodeDetail({
   }, [floorKey])
 
   const minHeight = floor.key === floorKey ? floor.height : 0
-  const m = node.metrics
+  const m = node.online ? node.metrics : null
 
   // History is cached by node/range. A renamed or cleared probe must also
   // update cached charts without another history request.
-  const probeNames = useMemo(
-    () => new Map(getCfsmCarriers(node.siteConfig, node.cfsmServer.ping_names).map((c) => [c.id, c.name])),
+  const carriers = useMemo(
+    () => getCfsmCarriers(node.siteConfig, node.cfsmServer.ping_names),
     [node.siteConfig, node.cfsmServer.ping_names],
   )
-  const pingSeries = useMemo(
-    () =>
-      [...new Set((data?.ping ?? []).map((p) => p.task_id))]
-        .map((id) => {
-          const points = (data?.ping ?? []).filter((p) => p.task_id === id)
-          const loss = data?.loss?.[id] ?? 0
-          return { id, name: probeNames.get(id) ?? data?.probes?.[id] ?? t("探测 {n}", { n: id }), points, loss }
-        })
-        .filter((s) => s.points.length > 0),
-    [data, probeNames],
-  )
+  const pingSeries = useMemo(() => {
+    if (!pingSettings.show || !data) return []
+    // Offline nodes can still have history even without a live reading.
+    const recorded = new Set(data.ping.map((p) => p.task_id))
+    return selectCarriers(carriers.filter((c) => recorded.has(c.id)), pingSettings.probes)
+      .map(({ id, name }) => ({
+        id, name, points: data.ping.filter((p) => p.task_id === id), loss: data.loss?.[id] ?? 0,
+      }))
+  }, [data, carriers, pingSettings.show, pingSettings.probes])
   const probeOrder = useMemo(() => pingSeries.map((s) => s.id), [pingSeries])
 
   const metricRows = useMemo(() => {
@@ -429,9 +436,9 @@ export function NodeDetail({
   const staging = tab === "resources" && !failed && !!data && data.metrics.length > 0 && drawnStage !== shownKey
   const dim = !!data && (stale || painted !== shownKey || staging)
 
-  const days = daysLeft(node)
   const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
+  const days = showExpire ? daysLeft(node) : null
   const showTf = showsTraffic(node)
   const reset = nextTrafficReset(node.traffic_reset_day)
   const resetLabel = trafficResetLabel(node.traffic_reset_day)
@@ -444,13 +451,12 @@ export function NodeDetail({
   }
   const billedIn = node.currency.toUpperCase()
   const used = monthUsage(node)
-  const pingSettings = useContext(PingConfig)
   const routeByProbeId = useMemo(() => {
     const idMap: Record<"ct" | "cu" | "cm", number> = { ct: 1, cu: 2, cm: 3 }
     return new Map(node.routes.map((r) => [idMap[r.key], r]))
   }, [node.routes])
   const pingLines = useMemo(
-    () => (pingSettings.show ? buildNodeProbeLines(node, pingSettings.probes) : []),
+    () => (node.online && pingSettings.show ? buildNodeProbeLines(node, pingSettings.probes) : []),
     [pingSettings.show, node, pingSettings.probes],
   )
   const openLatencyTab = useCallback(() => {
@@ -501,7 +507,7 @@ export function NodeDetail({
                 : null
             }
           />
-          {node.diskIo && (
+          {node.online && node.diskIo && (
             <Fact
               label={t("磁盘 I/O")}
               value={`${t("读")} ${bytes(node.diskIo.read_bps, 1)}/s · ${t("写")} ${bytes(node.diskIo.write_bps, 1)}/s · Util ${pct(node.diskIo.util.toFixed(1))}`}
@@ -534,7 +540,7 @@ export function NodeDetail({
             )}
             {showTf && <Fact label={t("流量重置")} value={reset ? `${reset.date} (UTC) · ${resetLabel}` : resetLabel} />}
             <Fact label={t("实时速率")} value={m ? `↓ ${bytes(m.net_rx, 1)}/s · ↑ ${bytes(m.net_tx, 1)}/s` : null} />
-            <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />
+            {showTf && <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />}
             <Fact label={t("延迟")} value={pingNow} />
           </Facts>
           {(showPrice || showExpire) && (
@@ -570,20 +576,20 @@ export function NodeDetail({
           aria-label={t("图表")}
           className="flex gap-5 border-b"
           onKeyDown={(e) => {
-            const at = TABS.findIndex((x) => x.key === tab)
+            const at = tabs.findIndex((x) => x.key === tab)
             const to =
-              e.key === "ArrowRight" ? (at + 1) % TABS.length
-              : e.key === "ArrowLeft" ? (at + TABS.length - 1) % TABS.length
+              e.key === "ArrowRight" ? (at + 1) % tabs.length
+              : e.key === "ArrowLeft" ? (at + tabs.length - 1) % tabs.length
               : e.key === "Home" ? 0
-              : e.key === "End" ? TABS.length - 1
+              : e.key === "End" ? tabs.length - 1
               : -1
             if (to < 0) return
             e.preventDefault()
-            setTab(TABS[to].key)
-            document.getElementById(`node-tab-${TABS[to].key}`)?.focus({ preventScroll: true })
+            setTab(tabs[to].key)
+            document.getElementById(`node-tab-${tabs[to].key}`)?.focus({ preventScroll: true })
           }}
         >
-          {TABS.map((x) => (
+          {tabs.map((x) => (
             <button
               key={x.key}
               id={`node-tab-${x.key}`}
@@ -704,38 +710,36 @@ export function NodeDetail({
                       )}
                     </div>
 
-                    {(pingSeries.length > 1 ||
-                      pingSeries.some((s) => s.loss > 0) ||
-                      pingSeries.some((s) => routeByProbeId.has(s.id))) && (
-                      <div className={`flex flex-wrap items-center justify-center gap-1.5 ${pingSeries.length >= 4 ? "max-sm:grid max-sm:grid-cols-2 max-sm:items-stretch" : ""}`}>
-                        {pingSeries.map((s) => {
-                          const shown = !hiddenProbes.includes(s.id)
-                          const route = routeByProbeId.get(s.id)
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              aria-pressed={shown}
-                              onClick={() =>
-                                setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
-                              }
-                              className={`inline-flex min-h-9 min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5 rounded-md border px-2 text-xs transition-opacity max-sm:gap-1 max-sm:py-1 sm:min-h-7 ${RING} ${
-                                shown ? "" : "opacity-40"
-                              }`}
-                            >
+                    <div className={`flex flex-wrap items-center justify-center gap-1.5 ${pingSeries.length >= 4 ? "max-sm:grid max-sm:grid-cols-2 max-sm:items-stretch" : ""}`}>
+                      {pingSeries.map((s) => {
+                        const shown = !hiddenProbes.includes(s.id)
+                        const route = routeByProbeId.get(s.id)
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            aria-pressed={shown}
+                            onClick={() =>
+                              setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
+                            }
+                            className={`inline-flex min-h-9 min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5 rounded-md border px-2 text-xs transition-opacity max-sm:gap-1 max-sm:py-1 sm:min-h-7 ${s.name.length > 10 ? "max-sm:col-span-full" : ""} ${RING} ${
+                              shown ? "" : "opacity-40"
+                            }`}
+                          >
+                            <span className="inline-flex min-w-0 max-w-full items-center gap-1">
                               <Swatch color={style(s.id).stroke} dash={denseProbes ? undefined : style(s.id).dash} />
-                              <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">{s.name}</span>
-                              {route && <RouteBadge route={route} compact />}
-                              {s.loss > 0 && (
-                                <span className="tnum whitespace-nowrap opacity-60">
-                                  {t("丢")} {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
-                                </span>
-                              )}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{s.name}</span>
+                            </span>
+                            {route && <RouteBadge route={route} compact />}
+                            {s.loss > 0 && (
+                              <span className="tnum whitespace-nowrap opacity-60">
+                                {t("丢")} {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 )
               ) : data.metrics.length === 0 ? (

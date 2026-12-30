@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Server } from "@/types/cfsm"
 
 const raw = (id: string, over: Partial<Record<keyof Server, unknown>> = {}) =>
@@ -16,30 +16,40 @@ const raw = (id: string, over: Partial<Record<keyof Server, unknown>> = {}) =>
 
 const hidden = { sysConfig: { show_tf: false } }
 
-describe("Hero monthly traffic", () => {
+describe("Hero overview", () => {
   let mod: typeof import("@/components/Hero")
   let adapter: typeof import("@/lib/cfsmAdapter")
+  let api: typeof import("@/lib/api")
   let dom: typeof import("react-dom/client")
+  let root: ReturnType<typeof import("react-dom/client").createRoot> | undefined
 
   beforeAll(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
-    ;[mod, adapter, dom] = await Promise.all([
+    ;[mod, adapter, api, dom] = await Promise.all([
       import("@/components/Hero"),
       import("@/lib/cfsmAdapter"),
+      import("@/lib/api"),
       import("react-dom/client"),
     ])
   })
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    api.speedHistory.length = 0
+  })
   afterAll(() => vi.unstubAllGlobals())
 
-  /** The traffic stat's text, or null when it is not drawn. */
-  const traffic = (servers: Server[]) => {
+  const render = (servers: Server[], props: Partial<React.ComponentProps<typeof mod.Hero>> = {}) => {
+    act(() => root?.unmount())
     const host = document.createElement("div")
     document.body.append(host)
-    const root = dom.createRoot(host)
+    const mounted = dom.createRoot(host)
+    root = mounted
     const nodes = servers.map((s) => adapter.serverToNode(s))
     act(() =>
-      root.render(
+      mounted.render(
         <mod.Hero
           nodes={nodes}
           scope={nodes}
@@ -50,14 +60,16 @@ describe("Hero monthly traffic", () => {
           cost={false}
           rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }}
           primary="CNY"
+          {...props}
         />,
       ),
     )
-    const stat = [...host.querySelectorAll("dt")].find((dt) => dt.textContent === "本月流量")?.parentElement
-    const text = stat?.textContent ?? null
-    act(() => root.unmount())
-    return text
+    return host
   }
+
+  const stat = (host: HTMLElement, label: string) =>
+    [...host.querySelectorAll("dt")].find((dt) => dt.textContent === label)?.parentElement?.textContent ?? null
+  const traffic = (servers: Server[]) => stat(render(servers), "本月流量")
 
   it("adds up only the sites that show traffic", () => {
     const one = traffic([raw("a")])
@@ -72,5 +84,69 @@ describe("Hero monthly traffic", () => {
 
   it("keeps it while there are no nodes yet", () => {
     expect(traffic([])).not.toBeNull()
+  })
+
+  it("opens named nodes in trouble and takes the overflow control to the node list", () => {
+    const onOpen = vi.fn()
+    const list = document.createElement("main")
+    list.id = "nodes"
+    list.tabIndex = -1
+    list.scrollIntoView = vi.fn()
+    document.body.append(list)
+    const problem = { net_rx_monthly: 1e12 }
+    const host = render([
+      raw("quiet", { cpu: 99 }),
+      raw("b", problem), raw("c", problem), raw("d", problem), raw("e", problem),
+    ], { onOpen })
+    const buttons = [...host.querySelectorAll("button")]
+    expect(host.textContent).not.toContain("CPU 最高")
+    expect(buttons.map((button) => button.textContent)).toEqual(["Node b", "Node c", "Node d", "另有 1 台有问题"])
+    buttons[0].click()
+    expect(onOpen).toHaveBeenCalledWith("b")
+    buttons[3].click()
+    expect(document.activeElement).toBe(list)
+    expect(list.scrollIntoView).toHaveBeenCalledWith({ block: "start" })
+  })
+
+  it("shows the selected peak metric while the nodes are healthy", () => {
+    expect(render([raw("a")], { peak: "mem" }).textContent).toContain("内存最高")
+  })
+
+  it("excludes hidden prices and expiry dates from the overview", () => {
+    const expiry = (days: number) => new Date(Date.now() + days * 86400000).toISOString()
+    const visible = raw("visible", { price: "10", billing_cycle: "monthly", expire_date: expiry(60) })
+    const hiddenPrice = raw("hidden-price", { price: "50", billing_cycle: "monthly", sysConfig: { show_price: false } })
+    const hiddenExpiry = raw("hidden-expiry", { price: "5", billing_cycle: "monthly", expire_date: expiry(2), sysConfig: { show_expire: false } })
+    const cost = { cost: true }
+    const baseline = render([visible], cost)
+    const singleSpend = stat(baseline, "月均支出")
+    const singleValue = stat(baseline, "剩余价值")
+    const singleExpiry = stat(baseline, "最近到期")
+    expect(singleValue).toContain("¥")
+    expect(singleExpiry).toContain("Node visible")
+    const withHiddenPrice = render([visible, hiddenPrice], cost)
+    expect(stat(withHiddenPrice, "月均支出")).toBe(singleSpend)
+    const withHiddenExpiry = render([visible, hiddenPrice, hiddenExpiry], cost)
+    expect(stat(withHiddenExpiry, "月均支出")).not.toBe(singleSpend)
+    expect(stat(withHiddenExpiry, "剩余价值")).toBe(singleValue)
+    expect(stat(withHiddenExpiry, "最近到期")).toBe(singleExpiry)
+    const allHidden = render([raw("hidden", { sysConfig: { show_price: false, show_expire: false } })], cost)
+    expect(stat(allHidden, "月均支出")).toBeNull()
+    expect(stat(allHidden, "最近到期")).toBeNull()
+  })
+
+  it("draws the live rates on separate sides of the waterline and breaks across gaps", () => {
+    const now = Date.now()
+    for (const [age, rx, tx] of [[120, 100, 800], [115, 200, 700], [5, 300, 900], [0, 400, 1000]]) {
+      api.speedHistory.push({ at: now - age * 1000, speeds: new Map([["a", { rx, tx }]]) })
+    }
+    const host = render([raw("a")])
+    const up = host.querySelector('path[stroke="var(--tx)"]')?.getAttribute("d") ?? ""
+    const down = host.querySelector('path[stroke="var(--rx)"]')?.getAttribute("d") ?? ""
+    expect(up.match(/M/g)).toHaveLength(2)
+    expect(down.match(/M/g)).toHaveLength(2)
+    expect(up).toMatch(/100,4$/)
+    expect(down).toMatch(/100,68\.4$/)
+    expect(host.textContent).toContain("十分钟前")
   })
 })

@@ -1,51 +1,28 @@
 import { memo, useEffect, useMemo, useState } from "react"
-import { BackIcon, InIcon, OutIcon, TagIcon } from "@/components/icons"
+import { BackIcon, InIcon, OutIcon } from "@/components/icons"
 
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { Flag, hasFlag } from "@/components/Flag"
 import { CardPing, type OpenNode } from "@/components/CardPing"
-import { Meter } from "@/components/Meter"
+import { LedgerLine, LedgerMeter } from "@/components/Ledger"
 import { TrafficResetCompact } from "@/components/TrafficResetCompact"
 import { NodeLink } from "@/components/NodeLink"
+import { RouteStrip } from "@/components/RouteBadge"
 import { UnlockStrip } from "@/components/UnlockBadges"
-import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
-import { bytes, cycle, daysUntil, FOREVER, money, nextTrafficReset, osName, pair, percent, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
+import { bytes, cycle, money, nextTrafficReset, osName, rate, seenAt, sinceSeen, uptime } from "@/lib/format"
 import { getPublicAssetUrl } from "@/lib/cfsmConfig"
 import { t } from "@/lib/i18n"
+import { readings } from "@/lib/ledger"
+import { daysLeft, deployed, showsTraffic } from "@/lib/nodeStatus"
 import { osIconFile } from "@/lib/osIcon"
 import { openInNewTab } from "@/lib/route"
+import { trouble } from "@/lib/trouble"
 import { cn } from "@/lib/utils"
 
-export function monthUsage(node: Node): number {
-  if (typeof node.month_used === "number") return node.month_used
-  const { month_rx: rx, month_tx: tx } = node
-  switch (node.traffic_mode) {
-    case "up":
-      return tx
-    case "down":
-      return rx
-    case "max":
-      return Math.max(rx, tx)
-    default:
-      return rx + tx
-  }
-}
-
-/** Whether the node's site lets visitors see its traffic: usage, totals and reset day alike. */
-export function showsTraffic(node: Node) {
-  return node.sysConfig?.show_tf !== false
-}
-
-export function deployed(node: Node) {
-  return node.cpu_cores > 0 || node.mem_total > 0 || node.disk_total > 0
-}
-
-export function daysLeft(node: Node): number | null {
-  return node.expires_in !== undefined ? node.expires_in : daysUntil(node.expires_at)
-}
+export { daysLeft, deployed, monthUsage, showsTraffic } from "@/lib/nodeStatus"
 
 export function Status({ node }: { node: Node }) {
   return <StatusBadge {...statusOf(node)} />
@@ -71,12 +48,12 @@ function statusOf(node: Node): { word: string; label: string; full: string | und
  * Online, the word gives way to the uptime on a narrow card; offline, the
  * duration gives way instead, so "离线" is never reduced to a bare "25 分".
  */
-const StatusBadge = memo(function StatusBadge({ word, label, full, tone }: { word: string; label: string; full: string | undefined; tone: Tone }) {
+const StatusBadge = memo(function StatusBadge({ word, label, full, tone, bare = false }: ReturnType<typeof statusOf> & { bare?: boolean }) {
   const off = tone === "offline"
   return (
     <Badge
       data-tip={full}
-      className={cn("tnum shrink-0 gap-1.5 font-normal", tone === "online" ? "text-foreground" : "text-muted-foreground")}
+      className={cn("tnum shrink-0 gap-1.5 font-normal", bare && "h-5.5 border-0! px-px!", tone === "online" ? "text-foreground" : "text-muted-foreground")}
     >
       <span
         className={cn(
@@ -90,13 +67,7 @@ const StatusBadge = memo(function StatusBadge({ word, label, full, tone }: { wor
   )
 })
 
-/**
- * Laid over an offline card's figures, which are blurred into a skeleton: the
- * last reading would pass for a live one. Says how long the node has been down
- * and when it last reported, on a feathered patch of the card's own colour so
- * the text stands clear of the blur beneath it.
- */
-function OfflineVeil({ node }: { node: Node }) {
+function LastReport({ node }: { node: Node }) {
   // `sinceSeen` is counted when the node is mapped, which happens only when some
   // server pushes an update: with every node down, nothing would. So count on
   // from when this node arrived, re-rendering as each minute turns over.
@@ -108,16 +79,11 @@ function OfflineVeil({ node }: { node: Node }) {
     return () => clearTimeout(timer)
   }, [down])
   return (
-    <div className="absolute inset-0 flex items-center justify-center">
-      <div className="flex flex-col items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--offline-card)_72%,transparent)] px-5 py-2.5 text-center shadow-[0_0_24px_16px_color-mix(in_srgb,var(--offline-card)_72%,transparent)]">
-      <span className="inline-flex items-center gap-1.5 text-sm font-medium text-hot">
-        <span className="size-1.5 rounded-full bg-hot" />
-        {down >= 60 ? t("离线 {v}", { v: uptime(down) }) : t("离线")}
-      </span>
+    <div className="tnum mt-0.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-muted-foreground">
+      {down >= 60 && <span className="text-hot">{t("离线 {v}", { v: uptime(down) })}</span>}
       {node.last_seen > 0 && (
-        <span className="tnum text-xs text-muted-foreground">{t("最后上报 {v}", { v: seenAt(node.last_seen * 1000) })}</span>
+        <span>{t("最后上报 {v}", { v: seenAt(node.last_seen * 1000) })}</span>
       )}
-      </div>
     </div>
   )
 }
@@ -142,12 +108,6 @@ const OsIcon = memo(function OsIcon({ os, apiBase }: { os: string; apiBase?: str
   if (failed === src) return null
   return <img src={src} alt="" data-tip={os} onError={() => setFailed(src)} className="size-3 shrink-0 object-contain" />
 })
-
-function trafficFoot(node: Node) {
-  return node.traffic_limit > 0
-    ? pair(monthUsage(node), node.traffic_limit)
-    : `${bytes(monthUsage(node))} · ${t(FOREVER)}`
-}
 
 function Expiry({ days }: { days: number | null }) {
   if (days === null) return <span className="text-xs text-muted-foreground" data-tip={t("没有到期日")}>{t("长期")}</span>
@@ -174,95 +134,113 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
   const billed = node.price > 0 && code !== "CNY" && code !== "USD" ? convert(node.price, code, rates) : null
   const worth = left === null ? null : convert(left, code, rates)
   return (
-    <div className="mt-2.5 flex items-center justify-between gap-3 text-xs">
-      <span
-        className="tnum inline-flex min-w-0 items-center gap-1.5"
-        data-tip={billed ? t("账单 {v}", { v: money(node.price, code) }) : undefined}
-      >
-        <TagIcon className="size-3 shrink-0 text-muted-foreground" />
-        {node.price > 0 ? (
-          <span className="truncate">
-            {billed ? `≈${pick(billed)}` : money(node.price, code)}
-            <span className="text-muted-foreground"> / {cycle(node.billing_cycle)}</span>
-          </span>
-        ) : (
-          <span className="text-muted-foreground">{t("免费")}</span>
-        )}
-      </span>
-      {left !== null && (
+    <LedgerLine label={t("费用")} className="ledger-price mt-1">
+      <div className="ledger-flow flex-wrap">
         <span
-          className="tnum inline-flex min-w-0 shrink-0 items-baseline gap-1.5"
-          data-tip={`${t("剩余 {n} 天按当前价格折算", { n: days })}${worth ? `${t("：")}${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
+          className="tnum min-w-0 wrap-anywhere"
+          data-tip={node.price > 0 ? t("账单 {v}", { v: `${money(node.price, code)} / ${cycle(node.billing_cycle)}` }) : undefined}
         >
-          <span className="text-muted-foreground">{t("剩余")}</span>
-          <span className="font-medium">{worth ? pick(worth) : money(left, code)}</span>
+          {node.price > 0 ? (
+            <>
+              {billed ? `≈${pick(billed)}` : money(node.price, code)}
+              <span className="text-muted-foreground"> / {cycle(node.billing_cycle)}</span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">{t("免费")}</span>
+          )}
         </span>
-      )}
-    </div>
+        {left !== null && (
+          <span
+            className="tnum ledger-end inline-flex min-w-0 items-baseline gap-1 wrap-anywhere"
+            data-tip={`${t("剩余 {n} 天按当前价格折算", { n: days })}${worth ? `${t("：")}${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
+          >
+            <span className="shrink-0 text-muted-foreground">{t("剩余")}</span>
+            <span className="font-medium">{worth ? pick(worth) : money(left, code)}</span>
+          </span>
+        )}
+      </div>
+    </LedgerLine>
   )
 })
 
-const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, showExpire, status }: {
+const CardHead = memo(function CardHead({ node, name, os, virt, arch, remark, days, showExpire, status }: {
   node: Node
   name: string
   os: string
   virt: string
   arch: string
+  remark: string | undefined
   days: number | null
   showExpire: boolean
   status: ReturnType<typeof statusOf>
 }) {
+  const kind = os ? [osName(os), virt !== "none" && virt, arch].filter(Boolean).join(" · ") : t("等待首次上报")
+  const full = os ? [os, virt !== "none" && virt, arch].filter(Boolean).join(" · ") : kind
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex h-5.5 min-w-0 items-center gap-1.5">
           <Country node={node} />
-          <h3 className="truncate font-medium @max-[20rem]:text-[14px] @max-[20rem]:tracking-tight" data-tip={name} data-tip-overflow=""><NodeLink id={node.id}>{name}</NodeLink></h3>
+          <h3 className="truncate font-medium @max-[20rem]:text-[14px] @max-[20rem]:tracking-tight" data-tip={name} data-tip-overflow="">
+            <NodeLink id={node.id} className="outline-none">{name}</NodeLink>
+          </h3>
         </div>
-        <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground" data-tip={remark ? `${remark}\n${full}` : full}>
           {os && <OsIcon os={os} apiBase={node.apiBase} />}
-          <span
-            className="truncate"
-            data-tip={os ? [os, virt !== "none" && virt, arch].filter(Boolean).join(" · ") : undefined}
-            data-tip-overflow=""
-          >
-            {os ? [osName(os), virt !== "none" && virt, arch].filter(Boolean).join(" · ") : t("等待首次上报")}
+          <span className="flex h-[1lh] min-w-0 flex-wrap overflow-clip">
+            {remark && <span className="max-w-full truncate">{remark}</span>}
+            <span className="max-w-full truncate">{remark ? ` · ${kind}` : kind}</span>
           </span>
         </p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
-        <StatusBadge {...status} />
+        <StatusBadge {...status} bare />
         {showExpire && <Expiry days={days} />}
       </div>
     </div>
   )
 }, (a, b) =>
-  a.node.country === b.node.country && a.node.apiBase === b.node.apiBase && a.name === b.name && a.os === b.os &&
-  a.virt === b.virt && a.arch === b.arch && a.days === b.days && a.showExpire === b.showExpire &&
+  a.node.id === b.node.id && a.node.country === b.node.country && a.node.apiBase === b.node.apiBase && a.name === b.name && a.os === b.os &&
+  a.virt === b.virt && a.arch === b.arch && a.remark === b.remark && a.days === b.days && a.showExpire === b.showExpire &&
   a.status.word === b.status.word && a.status.label === b.status.label && a.status.full === b.status.full && a.status.tone === b.status.tone)
 
-export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, primary, onOpen }: {
+function InOut({ label, rx, tx, className }: { label: string; rx: string; tx: string; className?: string }) {
+  return (
+    <LedgerLine label={label} className={className}>
+      <div className="tnum ledger-flow whitespace-nowrap">
+        <span className="inline-flex items-center gap-1" aria-label={`${t("下行")} ${rx}`}>
+          <InIcon className="size-3 text-muted-foreground" aria-hidden="true" />{rx}
+        </span>
+        <span className="ledger-end inline-flex items-center gap-1" aria-label={`${t("上行")} ${tx}`}>
+          <OutIcon className="size-3 text-muted-foreground" aria-hidden="true" />{tx}
+        </span>
+      </div>
+    </LedgerLine>
+  )
+}
+
+export const NodeCard = memo(function NodeCard({ node, price, rates, primary, onOpen }: {
   node: Node
   price: boolean
-  remarks: boolean
   rates: Rates
   primary: "CNY" | "USD"
   onOpen: OpenNode
 }) {
-  const m = node.metrics
+  const m = node.online ? node.metrics : null
   const days = daysLeft(node)
   const showPrice = price && node.priced && node.sysConfig?.show_price !== false
   const showExpire = node.sysConfig?.show_expire !== false
   const showTf = showsTraffic(node)
   // Made from the two figures alone, so the traffic meter's memo holds between pushes.
-  const reset = nextTrafficReset(node.traffic_reset_day)
+  const reset = showTf ? nextTrafficReset(node.traffic_reset_day) : null
   const resetDays = reset?.days
   const resetDate = reset?.date
   const resetDetail = useMemo(
     () => (resetDays !== undefined && resetDate ? <TrafficResetCompact days={resetDays} date={resetDate} /> : undefined),
     [resetDays, resetDate],
   )
-  const offline = !node.online && deployed(node)
+  const ready = deployed(node)
+  const offline = !node.online && ready
   const status = statusOf(node)
 
   return (
@@ -273,14 +251,22 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       data-node={node.id}
       className={cn(
-        "@container min-w-0 cursor-pointer flex-col p-4 max-[350px]:px-2.5 transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-        "[content-visibility:auto] [contain-intrinsic-block-size:auto_330px]",
-        offline ? "border-hot/40 bg-(--offline-card) [--offline-card:color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
+        "@container min-w-0 cursor-pointer flex-col p-4 max-[350px]:px-2.5 transition-colors outline-none hover:border-ring",
+        "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "has-[a:focus-visible]:border-ring has-[a:focus-visible]:ring-[3px] has-[a:focus-visible]:ring-ring/50",
+        "[content-visibility:auto]",
+        ready ? "[contain-intrinsic-block-size:auto_245px]" : "[contain-intrinsic-block-size:auto_70px]",
+        offline ? "border-hot/40 bg-[color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
       )}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openInNewTab(e, node.id) || onOpen(node.id))}
-      aria-keyshortcuts="Control+Enter Meta+Enter Shift+Enter"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget && !(e.target instanceof HTMLAnchorElement)) return
+        if (openInNewTab(e, node.id)) return
+        if (e.key === " " || (e.key === "Enter" && e.target === e.currentTarget)) {
+          e.preventDefault()
+          onOpen(node.id)
+        }
+      }}
     >
       <CardHead
         node={node}
@@ -288,93 +274,36 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
         os={node.os}
         virt={node.virt}
         arch={node.arch}
+        remark={node.public_remark}
         days={days}
         showExpire={showExpire}
-        // The veil gives the duration, so the badge keeps to the word.
+        // The report row shows the full duration in the card.
         status={offline ? { ...status, label: "" } : status}
       />
 
-      {(node.public_remark || remarks) && (
-        <p
-          className={cn("mt-2 h-4 truncate text-xs text-muted-foreground", !node.public_remark && "max-sm:hidden")}
-          data-tip={node.public_remark || undefined}
-          data-tip-overflow=""
-          aria-hidden={node.public_remark ? undefined : true}
-        >
-          {node.public_remark}
-        </p>
-      )}
-
-      {deployed(node) ? (
-        <div className="flex flex-1 flex-col">
-          <div className="relative flex flex-1 flex-col">
-          {/* inert: out of the tab order, the pointer and the accessibility tree at once,
-              so the latency block's own button cannot be reached under the blur. */}
-          <div inert={offline} className={cn("flex flex-1 flex-col", offline && "blur-[4px] grayscale opacity-45 select-none")}>
-          <div className="mt-4 mb-4 grid grid-cols-2 gap-x-4 gap-y-4 max-[350px]:gap-x-2">
-            <Meter
-              label={t("CPU {n} 核", { n: node.cpu_cores })}
-              pct={m ? m.cpu : null}
-              foot={m ? t("负载 {v}", { v: m.load.map((n) => n.toFixed(2)).join(" ") }) : "—"}
+      {ready ? (
+        <div className="ledger mt-3.5">
+          {readings(node).map((reading) => (
+            <LedgerMeter
+              key={reading.metric}
+              {...reading}
+              detail={reading.metric === "traffic" ? resetDetail : undefined}
+              detailLabel={reading.metric === "traffic" && reset ? `${t("{n} 天后重置", { n: reset.days })} · ${reset.date} (UTC)` : undefined}
             />
-            <Meter
-              label={t("内存")}
-              pct={m ? percent(m.mem_used, m.mem_total) : null}
-              foot={m ? pair(m.mem_used, m.mem_total) : bytes(node.mem_total)}
-            />
-            <Meter
-              label={t("硬盘")}
-              pct={m ? percent(m.disk_used, m.disk_total) : null}
-              foot={m ? pair(m.disk_used, m.disk_total) : bytes(node.disk_total)}
-            />
-            {showTf ? (
-              <Meter
-                label={t("流量")}
-                pct={node.traffic_limit > 0 ? percent(monthUsage(node), node.traffic_limit) : null}
-                empty={t(FOREVER)}
-                warn={TRAFFIC_WARN}
-                foot={trafficFoot(node)}
-                labelDetail={resetDetail}
-              />
-            ) : (
-              <Meter
-                label={t("连接")}
-                pct={null}
-                empty={m ? `${m.tcp} / ${m.udp}` : "—"}
-                foot={m ? `${t("进程")} ${m.procs}` : "—"}
-              />
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-4 text-xs">
-            <span className="tnum inline-flex items-center gap-1.5">
-              <InIcon className="size-3 text-muted-foreground" />
-              {m ? rate(m.net_rx) : "—"}
-            </span>
-            <span className="tnum inline-flex items-center gap-1.5">
-              <OutIcon className="size-3 text-muted-foreground" />
-              {m ? rate(m.net_tx) : "—"}
-            </span>
-            <span className="tnum inline-flex items-center gap-1.5 text-muted-foreground">
-              <InIcon className="size-3" />
-              {t("累计")} {bytes(node.total_rx)}
-            </span>
-            <span className="tnum inline-flex items-center gap-1.5 text-muted-foreground">
-              <OutIcon className="size-3" />
-              {t("累计")} {bytes(node.total_tx)}
-            </span>
-          </div>
-          {node.unlock && <UnlockStrip info={node.unlock} className="mt-2.5" />}
-          <CardPing node={node} onOpen={onOpen} />
-          </div>
-          {offline && <OfflineVeil node={node} />}
-          </div>
+          ))}
+          <InOut label={t("网速")} className="mt-0.5" rx={m ? rate(m.net_rx) : "—"} tx={m ? rate(m.net_tx) : "—"} />
+          {showTf && <InOut label={t("累计")} className="text-muted-foreground" rx={bytes(node.total_rx)} tx={bytes(node.total_tx)} />}
+          {offline && <LastReport node={node} />}
+          {node.unlock && <UnlockStrip info={node.unlock} className="mt-1" />}
+          {offline ? (
+            node.routes.length > 0 && <RouteStrip routes={node.routes} compact className="mt-2 border-t pt-2" />
+          ) : <CardPing node={node} onOpen={onOpen} />}
           {showPrice && (
             <Price
               price={node.price}
               currency={node.currency}
               billing_cycle={node.billing_cycle}
-              days={days}
+              days={showExpire ? days : null}
               rates={rates}
               primary={primary}
             />
@@ -405,6 +334,9 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
           <h1 className="min-w-0 text-2xl font-medium tracking-tight break-words sm:text-4xl">{node.name}</h1>
         </div>
         <Status node={node} />
+        {trouble(node).filter(({ kind }) => kind !== "offline").map(({ kind, text, tone }) => (
+          <Badge key={kind} className={cn("tnum font-normal", tone === "hot" ? "text-hot" : "text-warn")}>{text}</Badge>
+        ))}
         {node.agent_version && <Badge className="tnum font-normal text-muted-foreground">agent {node.agent_version}</Badge>}
         {node.group && <Badge className="font-normal text-muted-foreground">{node.group}</Badge>}
         {node.ipv4Ok && <Badge className="font-normal text-muted-foreground">IPv4</Badge>}

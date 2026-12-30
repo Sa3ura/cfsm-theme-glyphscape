@@ -59,11 +59,11 @@ function Segmented<T extends string>({
   const index = items.findIndex(([v]) => v === value)
   return (
     <div className={stack ? "space-y-1.5" : "flex items-center justify-between gap-2"}>
-      <span className={cn("text-muted-foreground", stack ? "block" : "min-w-0 truncate")}>{label}</span>
+      <span className={cn("text-muted-foreground", stack ? "block" : "min-w-0")}>{label}</span>
       <div
         role="radiogroup"
         aria-label={label}
-        className={cn("relative grid shrink-0 auto-cols-fr grid-flow-col rounded-md bg-secondary p-0.5", stack ? "w-full" : "min-w-42")}
+        className={cn("relative grid shrink-0 auto-cols-fr grid-flow-col rounded-md bg-secondary p-0.5", stack ? "w-full" : "min-w-42 max-sm:min-w-36")}
       >
         <span
           aria-hidden

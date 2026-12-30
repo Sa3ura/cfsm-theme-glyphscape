@@ -1,45 +1,90 @@
-import { memo } from "react"
+import { memo, type ReactNode } from "react"
 
 import { PingCell, type OpenNode } from "@/components/CardPing"
-import { Country, daysLeft, deployed, monthUsage, showsTraffic } from "@/components/NodeCard"
+import { Country } from "@/components/NodeCard"
 import { NodeLink } from "@/components/NodeLink"
 import { RouteStrip } from "@/components/RouteBadge"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, remaining, type Rates } from "@/lib/cost"
+import { HOT, TRAFFIC_WARN, type SortKey } from "@/lib/filter"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficResetLabel, nextTrafficReset, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { daysLeft, deployed, monthUsage, showsTraffic } from "@/lib/nodeStatus"
 import { openInNewTab } from "@/lib/route"
+import { trouble } from "@/lib/trouble"
 import { cn } from "@/lib/utils"
+import "./table.css"
 
-// Written out whole for Tailwind to find: with and without the latency and traffic columns.
-const COLUMNS = {
-  ping: {
-    traffic: "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
-    none: "grid grid-cols-[minmax(9.5rem,2.1fr)_minmax(5rem,0.9fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.9fr))_minmax(6rem,1.1fr)_minmax(11rem,1.75fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
-  },
-  plain: {
-    traffic: "grid grid-cols-[minmax(11rem,2.3fr)_minmax(5rem,0.95fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.95fr))_minmax(6rem,1.1fr)_minmax(6.75rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
-    none: "grid grid-cols-[minmax(11rem,2.3fr)_minmax(5rem,0.95fr)_minmax(5.5rem,0.95fr)_repeat(2,minmax(5rem,0.95fr))_minmax(6rem,1.1fr)_minmax(9.5rem,1.45fr)] items-center gap-x-3",
-  },
-}
-const columnsFor = (ping: boolean, traffic: boolean) => COLUMNS[ping ? "ping" : "plain"][traffic ? "traffic" : "none"]
-
-const Bar = memo(function Bar({ pct, foot }: { pct: number | null; foot?: string }) {
-  if (pct === null) return <span className="text-muted-foreground">—</span>
-  const hot = pct >= 90
+const Bar = memo(function Bar({ pct, foot, warn }: { pct: number | null; foot?: string; warn?: number }) {
+  if (pct === null) return <span className="tnum text-xs text-muted-foreground">—</span>
+  const hot = pct >= HOT
+  const warned = !hot && warn !== undefined && pct >= warn
   return (
     <div className="min-w-0">
-      <div className={cn("tnum text-[13px] font-medium", hot && "text-hot")}>{formatPct(pct < 10 ? pct.toFixed(1) : pct.toFixed(0))}</div>
-      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
-        <div className={cn("h-full rounded-full", hot ? "bg-hot" : "bg-foreground/80")} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+      <div className={cn("tnum text-[13px] font-medium", hot && "text-hot", warned && "text-warn")}>
+        {formatPct(pct < 10 ? pct.toFixed(1) : pct.toFixed(0))}
       </div>
-      {foot && <div className="tnum mt-1 truncate text-[11px] text-muted-foreground">{foot}</div>}
+      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className={cn(
+            "h-full w-full origin-left rounded-full transition-transform duration-500 motion-reduce:transition-none",
+            hot ? "bg-hot" : warned ? "bg-warn" : "bg-foreground/80",
+          )}
+          style={{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }}
+        />
+      </div>
+      {foot && <div className="tnum mt-1 truncate text-[11px] text-muted-foreground" data-tip={foot} data-tip-overflow="">{foot}</div>}
     </div>
   )
 })
 
-export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }: {
+type SortProps = {
+  sort?: SortKey
+  onSort?: (sort: SortKey) => void
+}
+
+function SortHeader({ label, sortKey, sort, onSort }: SortProps & { label: string; sortKey: SortKey }) {
+  const active = sort === sortKey
+  const ascending = sortKey === "name" || sortKey === "ping" || sortKey === "expiry"
+  return (
+    <span role="columnheader" className="min-w-0" aria-sort={active ? (ascending ? "ascending" : "descending") : undefined}>
+      {onSort ? (
+        <>
+          <span className="node-table-narrow-label">{label}</span>
+          <button
+            type="button"
+            onClick={() => onSort(active ? "default" : sortKey)}
+            data-tip={active ? t("点击恢复默认排序") : t("按{label}排序", { label })}
+            className={cn(
+              "node-table-sort -mx-1.5 -my-1 max-w-full cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              active && "font-medium text-foreground",
+            )}
+          >
+            <span className="truncate">{label}</span>
+            {active && <span aria-hidden className="tnum shrink-0 text-[10px]">{ascending ? "↑" : "↓"}</span>}
+          </button>
+        </>
+      ) : label}
+    </span>
+  )
+}
+
+function TableCell({ cell, label, className, children }: {
+  cell: string
+  label?: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div role="cell" data-cell={cell} className={cn("min-w-0", className)}>
+      {label && <span aria-hidden className="node-table-narrow-label mb-0.5 text-[11px] text-muted-foreground">{label}</span>}
+      {children}
+    </div>
+  )
+}
+
+export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen, sort, onSort }: SortProps & {
   nodes: Node[]
   price: boolean
   ping?: boolean
@@ -49,20 +94,20 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
 }) {
   // One column for every site: it stays while any of them shows traffic.
   const traffic = nodes.some(showsTraffic)
-  const columns = columnsFor(ping, traffic)
+  const sorting = { sort, onSort }
   return (
-    <Card className="flex-col overflow-x-auto bg-card">
-      <div className={ping ? (traffic ? "min-w-[72rem]" : "min-w-[65rem]") : traffic ? "min-w-[62rem]" : "min-w-[55rem]"}>
-        <div className={cn(columns, "border-b px-4 py-2.5 text-xs text-muted-foreground")}>
-          <span>{t("节点")}</span>
-          <span>{t("状态")}</span>
-          <span>CPU</span>
-          <span>{t("内存")}</span>
-          <span>{t("硬盘")}</span>
-          <span>{t("网速")}</span>
-          {ping && <span>{t("延迟")}</span>}
-          {traffic && <span>{t("本期流量")}</span>}
-          <span>{price ? t("价格 · 剩余") : t("到期")}</span>
+    <Card className="node-table-container flex-col bg-card">
+      <div role="table" aria-label={t("节点")} className="node-table" data-ping={ping || undefined} data-traffic={traffic || undefined}>
+        <div role="row" className="node-table-header border-b px-4 py-2.5 text-xs text-muted-foreground">
+          <SortHeader label={t("节点")} sortKey="name" {...sorting} />
+          <span role="columnheader">{t("状态")}</span>
+          <SortHeader label="CPU" sortKey="cpu" {...sorting} />
+          <SortHeader label={t("内存")} sortKey="mem" {...sorting} />
+          <SortHeader label={t("硬盘")} sortKey="disk" {...sorting} />
+          <SortHeader label={t("网速")} sortKey="speed" {...sorting} />
+          {ping && <SortHeader label={t("延迟")} sortKey="ping" {...sorting} />}
+          {traffic && <SortHeader label={t("本期流量")} sortKey="traffic" {...sorting} />}
+          <SortHeader label={price ? t("价格 · 剩余") : t("到期")} sortKey={price ? "price" : "expiry"} {...sorting} />
         </div>
         {nodes.map((n) => (
           <Row key={n.id} n={n} price={price} ping={ping} traffic={traffic} rates={rates} primary={primary} onOpen={onOpen} />
@@ -82,7 +127,7 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
   onOpen: OpenNode
 }) {
   const pick = (both: { cny: number; usd: number }) => (primary === "CNY" ? money(both.cny, "CNY") : money(both.usd, "USD"))
-  const m = n.metrics
+  const m = n.online ? n.metrics : null
   const used = monthUsage(n)
   const reset = nextTrafficReset(n.traffic_reset_day)
   const resetLabel = trafficResetLabel(n.traffic_reset_day)
@@ -91,36 +136,47 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
   const worth = left === null ? null : convert(left, n.currency, rates)
   const code = n.currency.toUpperCase()
   const billed = n.price > 0 && code !== "CNY" && code !== "USD" ? convert(n.price, code, rates) : null
-  const columns = columnsFor(ping, traffic)
   const showPrice = price && n.priced && n.sysConfig?.show_price !== false
+  const showExpire = n.sysConfig?.show_expire !== false
+  const showTraffic = showsTraffic(n)
+  const expiry = showExpire ? trouble(n).find(({ kind }) => kind === "expiring") : undefined
   return (
     <div
-      role="button"
+      role="row"
       data-node={n.id}
-      tabIndex={0}
+      tabIndex={-1}
       onClick={(e) => openInNewTab(e, n.id) || onOpen(n.id)}
       onAuxClick={(e) => openInNewTab(e, n.id)}
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openInNewTab(e, n.id) || onOpen(n.id))}
-      aria-keyshortcuts="Control+Enter Meta+Enter Shift+Enter"
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget && !(e.target instanceof HTMLAnchorElement)) return
+        if (openInNewTab(e, n.id)) return
+        if (e.key === " " || (e.key === "Enter" && e.target === e.currentTarget)) {
+          e.preventDefault()
+          onOpen(n.id)
+        }
+      }}
       className={cn(
-        columns,
-        "cursor-pointer border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset",
-        "[content-visibility:auto] [contain-intrinsic-block-size:auto_70px]",
+        "node-table-row cursor-pointer border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/50",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        "has-[a:focus-visible]:bg-secondary/50 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset",
+        "[content-visibility:auto]",
         !n.online && "text-muted-foreground",
       )}
     >
-      <div className="min-w-0">
+      <TableCell cell="node">
         <div className="flex min-w-0 items-center gap-2">
           <Country node={n} />
-          <span className="truncate text-sm font-medium" data-tip={n.name} data-tip-overflow=""><NodeLink id={n.id}>{n.name}</NodeLink></span>
+          <span className="truncate text-sm font-medium" data-tip={n.name} data-tip-overflow="">
+            <NodeLink id={n.id}>{n.name}</NodeLink>
+          </span>
         </div>
-        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+        <div className="mt-0.5 truncate text-[11px] text-muted-foreground" data-tip={n.public_remark || undefined} data-tip-overflow="">
           {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? t("{n} 核", { n: n.cpu_cores }) : ""].filter(Boolean).join(" · ") || t("等待首次上报")}
         </div>
         {n.routes.length > 0 && <RouteStrip routes={n.routes} compact className="mt-1.5" />}
-      </div>
-      <div className="tnum min-w-0 text-xs">
+      </TableCell>
+      <TableCell cell="status" className="tnum text-xs">
         <div className="flex items-center gap-1.5">
           <span className={cn("size-1.5 shrink-0 rounded-full", n.online ? "bg-online" : deployed(n) ? "bg-offline" : "bg-muted-foreground/40")} />
           {n.online ? t("在线") : deployed(n) ? t("离线") : t("未接入")}
@@ -128,23 +184,35 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
           {n.online ? (m ? uptime(m.uptime) : "") : deployed(n) && sinceSeen(n) >= 60 ? uptime(sinceSeen(n)) : ""}
         </div>
-      </div>
-      <Bar pct={m ? m.cpu : null} foot={m ? m.load.map((x) => x.toFixed(2)).join(" ") : undefined} />
-      <Bar pct={m ? percent(m.mem_used, m.mem_total) : null} foot={m ? bytes(m.mem_total) : undefined} />
-      <Bar pct={m ? percent(m.disk_used, m.disk_total) : null} foot={m ? bytes(m.disk_total) : undefined} />
-      <div className="tnum min-w-0 text-xs">
-        <div className="truncate"><span className="text-rx">↓</span> {m ? rate(m.net_rx) : "—"}</div>
-        <div className="mt-0.5 truncate"><span className="text-tx">↑</span> {m ? rate(m.net_tx) : "—"}</div>
-      </div>
-      {ping && <PingCell node={n} onOpen={onOpen} />}
+      </TableCell>
+      <TableCell cell="cpu" label="CPU">
+        <Bar pct={m ? m.cpu : null} foot={m ? m.load.map((x) => x.toFixed(2)).join(" ") : undefined} />
+      </TableCell>
+      <TableCell cell="mem" label={t("内存")}>
+        <Bar pct={m ? percent(m.mem_used, m.mem_total) : null} foot={m ? bytes(m.mem_total) : undefined} />
+      </TableCell>
+      <TableCell cell="disk" label={t("硬盘")}>
+        <Bar pct={m ? percent(m.disk_used, m.disk_total) : null} foot={m ? bytes(m.disk_total) : undefined} />
+      </TableCell>
+      <TableCell cell="speed" label={t("网速")} className="tnum text-xs">
+        <div className="node-table-rates">
+          <div className="truncate"><span className="text-[color-mix(in_srgb,var(--rx)_80%,var(--foreground))]">↓</span> {m ? rate(m.net_rx) : "—"}</div>
+          <div className="truncate"><span className="text-[color-mix(in_srgb,var(--tx)_80%,var(--foreground))]">↑</span> {m ? rate(m.net_tx) : "—"}</div>
+        </div>
+      </TableCell>
+      {ping && (
+        <TableCell cell="ping" label={t("延迟")}>
+          {n.online ? <PingCell node={n} onOpen={onOpen} /> : <span className="tnum text-xs text-muted-foreground">—</span>}
+        </TableCell>
+      )}
       {traffic && (
-        <div className="min-w-0" data-cell="traffic">
-          {!showsTraffic(n) ? (
+        <TableCell cell="traffic" label={showTraffic ? t("本期流量") : undefined}>
+          {!showTraffic ? (
             <span className="text-muted-foreground">—</span>
           ) : (
             <>
               {n.traffic_limit > 0 ? (
-                <Bar pct={percent(used, n.traffic_limit)} foot={`${bytes(used)} / ${bytes(n.traffic_limit)}`} />
+                <Bar pct={percent(used, n.traffic_limit)} warn={TRAFFIC_WARN} foot={`${bytes(used)} / ${bytes(n.traffic_limit)}`} />
               ) : (
                 <div className="tnum text-xs">
                   {bytes(used)} <span className="text-muted-foreground">· {t(FOREVER)}</span>
@@ -157,9 +225,13 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
               )}
             </>
           )}
-        </div>
+        </TableCell>
       )}
-      <div className="tnum min-w-0 text-xs">
+      <TableCell
+        cell="billing"
+        label={showPrice ? (showExpire ? t("价格 · 剩余") : t("价格")) : showExpire ? t("到期") : undefined}
+        className="tnum text-xs"
+      >
         {showPrice && (
           <div className="truncate" data-tip={billed ? t("账单 {v}", { v: money(n.price, code) }) : undefined}>
             {n.price > 0 ? (
@@ -172,13 +244,16 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
             )}
           </div>
         )}
-        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          {showPrice && worth ? `${t("剩余")} ${pick(worth)} · ` : ""}
-          <span className={days !== null && days < 0 ? "text-hot" : days !== null && days <= 7 ? "text-warn" : undefined}>
-            {days === null ? t("长期") : days < 0 ? t("已过期 {n} 天", { n: -days }) : days === 0 ? t("今天到期") : t("{n} 天到期", { n: days })}
-          </span>
-        </div>
-      </div>
+        {showExpire && (
+          <div className="mt-0.5 text-[11px] text-muted-foreground">
+            {showPrice && left !== null ? `${t("剩余")} ${worth ? pick(worth) : money(left, code)} · ` : ""}
+            <span className={expiry?.tone === "hot" ? "text-hot" : expiry?.tone === "warn" ? "text-warn" : undefined}>
+              {days === null ? t("长期") : days < 0 ? t("已过期 {n} 天", { n: -days }) : days === 0 ? t("今天到期") : t("{n} 天到期", { n: days })}
+            </span>
+          </div>
+        )}
+        {!showPrice && !showExpire && <span className="text-muted-foreground">—</span>}
+      </TableCell>
     </div>
   )
 })

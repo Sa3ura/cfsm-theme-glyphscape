@@ -50,8 +50,8 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
   const sorts = SORTS.filter(([key]) => ping || key !== "ping").map(([value, label]) => ({ value, label: t(label) }))
   const current = sorts.find((s) => s.value === sort)?.label ?? sorts[0].label
   return (
-    <div className="flex w-full items-center gap-2 sm:w-auto xl:ml-auto">
-      <label className="group/search relative min-w-0 flex-1 sm:flex-initial">
+    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto xl:ml-auto">
+      <label className="group/search relative min-w-24 flex-1 sm:flex-initial">
         <span className="sr-only">{t("搜索节点")}</span>
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
@@ -98,14 +98,12 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
         value={sort}
         items={sorts}
         onPick={(next) => onSort(next)}
-        buttonClassName={`${FIELD} inline-flex cursor-pointer items-center gap-1.5 pr-2 pl-2.5 whitespace-nowrap aria-expanded:border-ring`}
+        buttonClassName={`${FIELD} inline-flex cursor-pointer items-center gap-1.5 pr-2 pl-2.5 max-[360px]:size-10 max-[360px]:justify-center max-[360px]:px-0 whitespace-nowrap aria-expanded:border-ring`}
       >
-        <span>{current}</span>
+        <span className="max-[360px]:sr-only">{current}</span>
         <SortIcon className="size-3.5 text-muted-foreground" />
       </ChoiceMenu>
-      {/* Cards or a table. The table needs a laptop's width to be worth it, so a
-          phone is not offered it. */}
-      <div role="group" aria-label={t("显示方式")} className="hidden h-[34px] items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 xl:flex">
+      <div role="group" aria-label={t("显示方式")} className="flex h-[34px] shrink-0 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5">
         {([["cards", t("卡片"), GridIcon], ["table", t("列表"), RowsIcon]] as const).map(([value, label, Icon]) => (
           <button
             key={value}

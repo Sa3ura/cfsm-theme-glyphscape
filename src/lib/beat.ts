@@ -1,7 +1,7 @@
 /**
  * One beat, thirty to the second, for everything on the page that moves slowly
  * enough to need no more: the scene at the head of the page, the globe while it
- * only cruises, the figures rolling to a new value.
+ * only cruises. Rolling numbers follow the display refresh rate independently.
  *
  * Each used to ask for every frame of the display and skip the ones that came
  * too soon. The browser goes through a whole frame -- style, layout, paint,

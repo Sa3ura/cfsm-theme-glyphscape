@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, type ComponentProps } from "react"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Server } from "@/types/cfsm"
 
@@ -16,7 +16,7 @@ const raw = (id: string, over: Partial<Record<keyof Server, unknown>> = {}) =>
 
 const hidden = { sysConfig: { show_tf: false } }
 
-describe("NodeTable traffic column", () => {
+describe("NodeTable", () => {
   let mod: typeof import("@/components/NodeTable")
   let adapter: typeof import("@/lib/cfsmAdapter")
   let dom: typeof import("react-dom/client")
@@ -37,7 +37,7 @@ describe("NodeTable traffic column", () => {
     vi.unstubAllGlobals()
   })
 
-  const draw = (servers: Server[]) => {
+  const draw = (servers: Server[], props: Partial<ComponentProps<typeof mod.NodeTable>> = {}) => {
     const host = document.createElement("div")
     document.body.append(host)
     const root = dom.createRoot(host)
@@ -50,18 +50,23 @@ describe("NodeTable traffic column", () => {
           rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }}
           primary="CNY"
           onOpen={() => {}}
+          {...props}
         />,
       ),
     )
     const rows = [...host.querySelectorAll("[data-node]")]
-    return { host, rows, done: () => act(() => root.unmount()) }
+    const done = () => {
+      act(() => root.unmount())
+      host.remove()
+    }
+    return { host, rows, done }
   }
 
   it("shows traffic and the reset day where the admin allows it", () => {
     const { host, rows, done } = draw([raw("a")])
     expect(host.textContent).toContain("本期流量")
     expect(rows[0].querySelector('[data-cell="traffic"]')?.textContent).toContain("29 天后重置")
-    expect(rows[0].querySelector('[data-cell="traffic"] [data-tip]')?.getAttribute("data-tip")).toBe("2027-01-09 (UTC)")
+    expect(rows[0].querySelector('[data-cell="traffic"] [data-tip$="(UTC)"]')?.getAttribute("data-tip")).toBe("2027-01-09 (UTC)")
     expect(host.querySelector("[title]")).toBeNull()
     done()
   })
@@ -79,5 +84,79 @@ describe("NodeTable traffic column", () => {
     expect(rows[0].querySelector('[data-cell="traffic"]')?.textContent).toContain("29 天后重置")
     expect(rows[1].querySelector('[data-cell="traffic"]')?.textContent).toBe("—")
     done()
+  })
+
+  it("exposes matching headers and cells and resets an active sort", () => {
+    const onSort = vi.fn()
+    const { host, rows, done } = draw([raw("a")], { sort: "cpu", onSort, ping: true })
+    try {
+      const headers = host.querySelectorAll('[role="table"] [role="columnheader"]')
+      expect(headers).toHaveLength(9)
+      expect(rows[0].querySelectorAll('[role="cell"]')).toHaveLength(headers.length)
+      const cpu = host.querySelector<HTMLButtonElement>('[aria-sort="descending"] button')!
+      expect(cpu.textContent).toContain("CPU")
+      act(() => cpu.click())
+      expect(onSort).toHaveBeenLastCalledWith("default")
+      act(() => headers[0].querySelector("button")!.click())
+      expect(onSort).toHaveBeenLastCalledWith("name")
+    } finally {
+      done()
+    }
+  })
+
+  it("opens latency separately from the focusable node link", () => {
+    const onOpen = vi.fn()
+    const { rows, done } = draw([raw("a", { ping_ct: 0 })], { ping: true, onOpen })
+    try {
+      const link = rows[0].querySelector<HTMLAnchorElement>("a")!
+      expect(link.tabIndex).toBe(0)
+      expect(link.getAttribute("href")).toMatch(/^#\/server\//)
+      act(() => link.click())
+      expect(onOpen).toHaveBeenCalledTimes(1)
+      const id = onOpen.mock.calls[0][0]
+      const probe = rows[0].querySelector<HTMLElement>('[data-cell="ping"] [role="button"]')!
+      expect(probe.textContent).toContain("0 ms")
+      act(() => probe.click())
+      expect(onOpen).toHaveBeenCalledTimes(2)
+      expect(onOpen).toHaveBeenLastCalledWith(id, "latency")
+    } finally {
+      done()
+    }
+  })
+
+  it("keeps offline rows from showing the last live metrics", () => {
+    const { rows, done } = draw([
+      raw("online", { net_out_speed: 366387, ping_ct: 18 }),
+      raw("offline", { last_updated: Date.now() - 300_000, net_out_speed: 366387, ping_ct: 18 }),
+    ], { ping: true })
+    try {
+      expect(rows[0].querySelector('[data-cell="speed"]')?.textContent).toContain("357.8 KB/s")
+      for (const cell of ["cpu", "mem", "disk", "speed", "ping"]) {
+        expect(rows[1].querySelector(`[data-cell="${cell}"]`)?.textContent).toContain("—")
+      }
+      expect(rows[1].querySelector('[data-cell="ping"] [role="button"]')).toBeNull()
+      expect(rows[1].querySelector('[data-cell="traffic"]')?.textContent).toContain("29 天后重置")
+    } finally {
+      done()
+    }
+  })
+
+  it("shows the configured price without the expiry or remaining value when expiry is hidden", () => {
+    const plan = { price: "30", currency: "CNY", billing_cycle: "monthly", expire_date: "2026-12-31" }
+    const { rows, done } = draw([
+      raw("visible", plan),
+      raw("hidden", { ...plan, sysConfig: { show_expire: false } }),
+    ], { price: true })
+    try {
+      const visible = rows[0].querySelector('[data-cell="billing"]')?.textContent
+      const hidden = rows[1].querySelector('[data-cell="billing"]')?.textContent
+      expect(visible).toContain("剩余")
+      expect(visible).toContain("天到期")
+      expect(hidden).toContain("¥30")
+      expect(hidden).not.toContain("剩余")
+      expect(hidden).not.toContain("到期")
+    } finally {
+      done()
+    }
   })
 })
