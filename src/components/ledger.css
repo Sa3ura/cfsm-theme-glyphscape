@@ -57,6 +57,17 @@
   text-align: end;
 }
 
+/* Let longer rates borrow space from the label before wrapping a direction. */
+@container (max-width: 17rem) {
+  .ledger-transfer {
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 12rem);
+  }
+
+  .ledger-transfer .ledger-flow {
+    flex-wrap: wrap;
+  }
+}
+
 @container (max-width: 15rem) {
   .ledger-row {
     column-gap: 0.375rem;

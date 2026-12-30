@@ -67,23 +67,30 @@ const StatusBadge = memo(function StatusBadge({ word, label, full, tone, bare = 
   )
 })
 
-function LastReport({ node }: { node: Node }) {
+function OfflineVeil({ node }: { node: Node }) {
   // `sinceSeen` is counted when the node is mapped, which happens only when some
   // server pushes an update: with every node down, nothing would. So count on
   // from when this node arrived, re-rendering as each minute turns over.
   const since = useMemo(() => ({ down: sinceSeen(node), at: Date.now() }), [node])
   const [now, setNow] = useState(since.at)
-  const down = since.down + Math.max(0, now - since.at) / 1000
+  const hasReport = node.last_seen > 0 || node.last_seen_ago != null
+  const down = Math.max(0, since.down + Math.max(0, now - since.at) / 1000)
   useEffect(() => {
+    if (!hasReport) return
     const timer = setTimeout(() => setNow(Date.now()), 60_000 - ((down * 1000) % 60_000) + 50)
     return () => clearTimeout(timer)
-  }, [down])
+  }, [down, hasReport])
   return (
-    <div className="tnum mt-0.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-muted-foreground">
-      {down >= 60 && <span className="text-hot">{t("离线 {v}", { v: uptime(down) })}</span>}
-      {node.last_seen > 0 && (
-        <span>{t("最后上报 {v}", { v: seenAt(node.last_seen * 1000) })}</span>
-      )}
+    <div className="absolute inset-0 grid place-items-center">
+      <div className="tnum flex max-w-full flex-col items-center gap-1 rounded-full bg-(--offline-card)/85 px-4 py-2 text-center shadow-[0_0_16px_10px_var(--offline-card)]">
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-hot">
+          <span className="size-1.5 shrink-0 rounded-full bg-offline" />
+          {down >= 60 ? t("离线 {v}", { v: uptime(down) }) : t("离线")}
+        </span>
+        {node.last_seen > 0 && (
+          <span className="text-xs text-muted-foreground">{t("最后上报 {v}", { v: seenAt(node.last_seen * 1000) })}</span>
+        )}
+      </div>
     </div>
   )
 }
@@ -207,7 +214,7 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, remark, da
 
 function InOut({ label, rx, tx, className }: { label: string; rx: string; tx: string; className?: string }) {
   return (
-    <LedgerLine label={label} className={className}>
+    <LedgerLine label={label} className={cn("ledger-transfer", className)}>
       <div className="tnum ledger-flow whitespace-nowrap">
         <span className="inline-flex items-center gap-1" aria-label={`${t("下行")} ${rx}`}>
           <InIcon className="size-3 text-muted-foreground" aria-hidden="true" />{rx}
@@ -220,7 +227,14 @@ function InOut({ label, rx, tx, className }: { label: string; rx: string; tx: st
   )
 }
 
+// Expiry uses local midnight, traffic resets use UTC. Let either boundary
+// invalidate memoized cards and rows on the next list update, without remounting.
+export function billingDay(now = new Date()) {
+  return `${now.getDate()}/${Math.floor(now.getTime() / 86_400_000)}`
+}
+
 export const NodeCard = memo(function NodeCard({ node, price, rates, primary, onOpen }: {
+  billingDay?: string
   node: Node
   price: boolean
   rates: Rates
@@ -258,7 +272,7 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
         "has-[a:focus-visible]:border-ring has-[a:focus-visible]:ring-[3px] has-[a:focus-visible]:ring-ring/50",
         "[content-visibility:auto]",
         ready ? "[contain-intrinsic-block-size:auto_245px]" : "[contain-intrinsic-block-size:auto_70px]",
-        offline ? "border-hot/40 bg-[color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
+        offline ? "border-hot/40 bg-(--offline-card) [--offline-card:color-mix(in_srgb,var(--hot)_5%,var(--card))]" : "bg-card",
       )}
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -279,39 +293,40 @@ export const NodeCard = memo(function NodeCard({ node, price, rates, primary, on
         remark={node.public_remark}
         days={days}
         showExpire={showExpire}
-        // The report row shows the full duration in the card.
+        // The veil shows the full duration in the card.
         status={offline ? { ...status, label: "" } : status}
       />
 
       {ready ? (
-        <div className="ledger mt-3.5">
-          {readings(node).map((reading) => (
-            <LedgerMeter
-              key={reading.metric}
-              {...reading}
-              detail={reading.metric === "traffic" ? resetDetail : undefined}
-              detailLabel={reading.metric === "traffic" && reset ? `${t("{n} 天后重置", { n: reset.days })} · ${reset.date} (UTC)` : undefined}
-            />
-          ))}
-          <InOut label={t("网速")} className="mt-0.5" rx={m ? rate(m.net_rx) : "—"} tx={m ? rate(m.net_tx) : "—"} />
-          {showTf && <InOut label={t("累计")} className="text-muted-foreground" rx={bytes(node.total_rx)} tx={bytes(node.total_tx)} />}
-          {offline && <LastReport node={node} />}
-          {node.unlock && <UnlockStrip info={node.unlock} className="mt-1" />}
-          {offline ? (
-            node.routes.length > 0 && <RouteStrip routes={node.routes} compact className="mt-2 border-t pt-2" />
-          ) : <CardPing node={node} onOpen={onOpen} />}
-          {(showPrice || left !== null) && (
-            <Price
-              left={left}
-              showPrice={showPrice}
-              price={node.price}
-              currency={node.currency}
-              billing_cycle={node.billing_cycle}
-              days={showExpire ? days : null}
-              rates={rates}
-              primary={primary}
-            />
-          )}
+        <div className="relative mt-3.5">
+          <div inert={offline} className={cn("ledger", offline && "opacity-45 blur-[4px] grayscale select-none")}>
+            {readings(node).map((reading) => (
+              <LedgerMeter
+                key={reading.metric}
+                {...reading}
+                detail={reading.metric === "traffic" ? resetDetail : undefined}
+                detailLabel={reading.metric === "traffic" && reset ? `${t("{n} 天后重置", { n: reset.days })} · ${reset.date} (UTC)` : undefined}
+              />
+            ))}
+            <InOut label={t("网速")} className="mt-0.5" rx={m ? rate(m.net_rx) : "—"} tx={m ? rate(m.net_tx) : "—"} />
+            {showTf && <InOut label={t("累计")} className="text-muted-foreground" rx={bytes(node.total_rx)} tx={bytes(node.total_tx)} />}
+            {node.unlock && <UnlockStrip info={node.unlock} className="mt-1" />}
+            {offline && node.routes.length > 0 && <RouteStrip routes={node.routes} compact className="mt-2 border-t pt-2" />}
+            {!offline && <CardPing node={node} onOpen={onOpen} />}
+            {(showPrice || left !== null) && (
+              <Price
+                left={left}
+                showPrice={showPrice}
+                price={node.price}
+                currency={node.currency}
+                billing_cycle={node.billing_cycle}
+                days={showExpire ? days : null}
+                rates={rates}
+                primary={primary}
+              />
+            )}
+          </div>
+          {offline && <OfflineVeil node={node} />}
         </div>
       ) : (
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">

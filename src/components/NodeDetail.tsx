@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react"
 
 import { Skeleton } from "@/components/ui/skeleton"
-import { daysLeft, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
+import { readings } from "@/lib/ledger"
+import { daysLeft, deployed, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
 import { LatencyChart, type PingRow } from "@/components/detail/LatencyChart"
 import { ResourceCharts, ResourceSkeleton } from "@/components/detail/ResourceCharts"
 import {
@@ -11,14 +12,14 @@ import type { Node } from "@/lib/api"
 import { fetchServerHistory } from "@/lib/cfsmApi"
 import { getLang, t, tk } from "@/lib/i18n"
 import { getCfsmCarriers, mapHistoryToGlyphscape, ONLINE_THRESHOLD_MS, type MappedHistory } from "@/lib/cfsmAdapter"
-import { addSample, isLiveRange, liveSample, withLive, type LiveHistory, type LiveSample } from "@/lib/liveHistory"
+import { addSample, historySeconds, isLiveRange, liveSample, reportingTimes, withLive, type LiveHistory, type LiveSample } from "@/lib/liveHistory"
 import { PingConfig, PingSummaryLines, buildNodeProbeLines, selectCarriers } from "@/components/CardPing"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
 import { UnlockTable } from "@/components/UnlockBadges"
 import { convert, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cfsmWindows, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, pair, nextTrafficReset, trafficResetLabel,
-  RATE_FLOOR, reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
+  rate, reporting, sinceSeen, snugRateAxis, withGaps, type Spacing,
 } from "@/lib/format"
 
 const TABS = [
@@ -33,11 +34,29 @@ const EMPTY: MappedHistory = { metrics: [], ping: [], probes: {}, rows: [] }
 
 const UPTIME_SLICES = 96
 const UPTIME_SLICES_NARROW = 48
+const EMPTY_HEIGHT = "min-h-[clamp(10rem,22svh,13.75rem)] py-4 [overflow-wrap:anywhere]"
 const LATENCY_HEIGHT = "h-[clamp(18rem,45svh,28rem)]"
 
-function windowOf(last: number | undefined, hours: number, step: number | undefined, gone: number): [number, number] {
-  const end = last === undefined ? 0 : last + gone * (step ?? 0) * 1_000
-  return [end - hours * 3_600_000, end]
+function windowOf(last: number | undefined, hours: number, offlineSeconds: number): [number, number] {
+  const end = last === undefined ? 0 : last + offlineSeconds * 1_000
+  return [end - historySeconds(hours) * 1_000, end]
+}
+
+/** A single-node subscription can be silent for the entire outage. Move the
+ * live window on its own step boundaries until the last visible point expires. */
+function useOfflineSeconds(node: Node, step: number | undefined, hours: number) {
+  const [wake, tick] = useState(0)
+  const last = node.online ? 0 : node.last_seen
+  const live = isLiveRange(hours)
+  const age = last && live ? Math.max(0, Date.now() / 1000 - last) : sinceSeen(node)
+  const offset = !node.online && step ? Math.floor(age / step) * step : 0
+  useEffect(() => {
+    if (!last || !step || !live || offset > historySeconds(hours)) return
+    const next = (last + offset + step) * 1000
+    const timer = window.setTimeout(() => tick((n) => n + 1), Math.max(0, next - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [last, step, live, hours, offset, wake])
+  return offset
 }
 
 function despikeWindow(points: { ts: number }[]): number {
@@ -83,7 +102,34 @@ function Facts({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-const RESOURCE_KEYS = ["cpu", "mem_used", "swap_used", "rx", "tx", "disk_used", "tcp", "udp", "procs"] as const
+function LiveOverview({ node, metrics }: { node: Node; metrics: NonNullable<Node["metrics"]> }) {
+  return (
+    <dl aria-label={t("概览")} className="tnum grid grid-cols-2 gap-x-5 gap-y-4 pb-1 sm:grid-cols-4 sm:gap-x-8">
+      {readings(node).slice(0, 3).map((r) => (
+        <div key={r.metric} className="min-w-0" data-tip={r.hint}>
+          <dt className="text-xs text-muted-foreground">{r.label}</dt>
+          <dd className="mt-1 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-lg font-medium tracking-tight sm:text-xl">{r.value}</span>
+            <span className="text-xs text-muted-foreground">{r.total}</span>
+          </dd>
+          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+            <div className={`h-full rounded-full ${r.tone === "hot" ? "bg-hot" : "bg-foreground/70"}`}
+              style={{ width: `${Math.min(100, Math.max(0, r.pct ?? 0))}%` }} />
+          </div>
+        </div>
+      ))}
+      <div className="min-w-0">
+        <dt className="text-xs text-muted-foreground">{t("实时速率")}</dt>
+        <dd className="mt-1 flex flex-wrap gap-x-4 text-xs font-medium sm:text-sm">
+          <span className="whitespace-nowrap"><span className="text-rx">↓</span> {rate(metrics.net_rx)}</span>
+          <span className="whitespace-nowrap"><span className="text-tx">↑</span> {rate(metrics.net_tx)}</span>
+        </dd>
+      </div>
+    </dl>
+  )
+}
+
+const RESOURCE_KEYS = ["cpu", "mem_used", "swap_used", "net_rx", "net_tx", "disk_used", "tcp", "udp", "procs"] as const
 
 export function NodeDetail({
   node,
@@ -159,10 +205,12 @@ export function NodeDetail({
   const shownHours = current?.hours ?? hours
   const failed = current?.failed ?? ""
   const history = current?.history ?? null
+  const step = history?.step
+  const offlineSeconds = useOfflineSeconds(node, step, shownHours)
   const data = useMemo(
     (): LiveHistory | null =>
-      history && !failed && isLiveRange(shownHours) ? withLive(history, tail.samples, shownHours) : history,
-    [history, failed, shownHours, tail.samples],
+      history && !failed && isLiveRange(shownHours) ? withLive(history, tail.samples, shownHours, tab === "latency", offlineSeconds) : history,
+    [history, failed, shownHours, tail.samples, tab, offlineSeconds],
   )
   const stale = !!current && (current.hours !== hours || current.attempt !== attempt)
 
@@ -242,6 +290,8 @@ export function NodeDetail({
   const [drawnStage, setDrawnStage] = useState("")
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null)
 
+  // Retain enough height to keep the current scroll position while switching charts.
+  // A settled empty/error panel always releases the skeleton height.
   const floorKey = `${node.id}:${width}`
   const [floor, setFloor] = useState({ key: "", height: 0 })
   const region = useRef<HTMLDivElement>(null)
@@ -289,6 +339,11 @@ export function NodeDetail({
 
   const minHeight = floor.key === floorKey ? floor.height : 0
   const m = node.online ? node.metrics : null
+  const lastMetric = data?.metrics.length ? data.metrics[data.metrics.length - 1].ts * 1_000 : undefined
+  const resourceWindow = useMemo(
+    () => windowOf(lastMetric, shownHours, offlineSeconds),
+    [lastMetric, shownHours, offlineSeconds],
+  )
 
   // History is cached by node/range. A renamed or cleared probe must also
   // update cached charts without another history request.
@@ -297,45 +352,49 @@ export function NodeDetail({
     [node.siteConfig, node.cfsmServer.ping_names],
   )
   const pingSeries = useMemo(() => {
-    if (!pingSettings.show || !data) return []
-    // Offline nodes can still have history even without a live reading.
-    const recorded = new Set(data.ping.map((p) => p.task_id))
+    if (tab !== "latency" || !data) return []
+    // Use the same moving window even when the node stopped reporting a
+    // probe. Do not let a point outside it affect smoothing, axes or loss.
+    const recorded = new Map<number, MappedHistory["ping"]>()
+    for (const p of data.ping) {
+      if (p.ts * 1_000 < resourceWindow[0] || p.ts * 1_000 > resourceWindow[1]) continue
+      const points = recorded.get(p.task_id)
+      if (points) points.push(p)
+      else recorded.set(p.task_id, [p])
+    }
     return selectCarriers(carriers.filter((c) => recorded.has(c.id)), pingSettings.probes)
-      .map(({ id, name }) => ({
-        id, name, points: data.ping.filter((p) => p.task_id === id), loss: data.loss?.[id] ?? 0,
-      }))
-  }, [data, carriers, pingSettings.show, pingSettings.probes])
+      .map(({ id, name }) => {
+        const points = recorded.get(id)!
+        const loss = points.reduce((sum, p) => sum + (p.loss ?? 0), 0) / points.length
+        return { id, name, points, loss }
+      })
+  }, [tab, data, carriers, pingSettings.probes, resourceWindow])
   const probeOrder = useMemo(() => pingSeries.map((s) => s.id), [pingSeries])
 
-  const metricRows = useMemo(() => {
-    const lift = (v: number) => Math.max(v, RATE_FLOOR)
-    return (data?.metrics ?? []).map((p) => ({
-      ...p,
-      ts: p.ts * 1_000,
-      cpu_band: [p.cpu, p.cpu],
-      rx: lift(p.net_rx),
-      tx: lift(p.net_tx),
-      rx_band: [lift(p.net_rx), lift(p.net_rx)],
-      tx_band: [lift(p.net_tx), lift(p.net_tx)],
-    }))
-  }, [data])
+  const metricRows = useMemo(() => (tab === "resources" ? data?.metrics ?? [] : []).map((p) => ({
+    ...p,
+    ts: p.ts * 1_000,
+    cpu_band: [p.cpu, p.cpu],
+    rx_band: [p.net_rx, p.net_rx_max ?? p.net_rx],
+    tx_band: [p.net_tx, p.net_tx_max ?? p.net_tx],
+  })), [tab, data])
 
   // Where the history meets the live points across the hub's cache (see `withLive`).
-  const joinedAt = data?.joined?.[1]
+  const joinedAt = data?.reportJoinedAt
+  const reports = tab === "resources" ? data?.reports : undefined
   // How the rows' gaps are read (see `Spacing`): drawn on across where the
   // history meets the live points, at least the history's own spacing apart,
   // and never a gap short of the five minutes the hub calls a node offline after.
-  const step = data?.step
   const spacing = useMemo(
     (): Spacing => ({
-      joined: joinedAt === undefined ? undefined : joinedAt * 1_000,
+      joined: joinedAt,
       floor: (step ?? 0) * 1_000,
       least: ONLINE_THRESHOLD_MS,
     }),
     [joinedAt, step],
   )
   const { chartRows, solo } = useMemo(() => {
-    const rows = withGaps(metricRows, spacing) as Record<string, unknown>[]
+    const rows = withGaps(metricRows, spacing, reports) as Record<string, unknown>[]
     const soloSet = new Set<string>()
     const has = (r: Record<string, unknown> | undefined, k: string) => r?.[k] !== undefined && r[k] !== null
     rows.forEach((r, i) => {
@@ -347,13 +406,15 @@ export function NodeDetail({
       }
     })
     return { chartRows: rows as { ts: number }[], solo: soloSet }
-  }, [metricRows, spacing])
+  }, [metricRows, spacing, reports])
 
-  const peak = useMemo(() => ({ cpu: null, net: null }), [])
-
+  const visibleMetrics = useMemo(
+    () => metricRows.filter((row) => row.ts >= resourceWindow[0] && row.ts <= resourceWindow[1]),
+    [metricRows, resourceWindow],
+  )
   const axes = useMemo(() => {
     const max = (pick: (m: (typeof metricRows)[number]) => number) =>
-      metricRows.reduce((hi, item) => Math.max(hi, pick(item)), 0)
+      visibleMetrics.reduce((hi, item) => Math.max(hi, pick(item)), 0)
     const cpu = axisTop(max((item) => item.cpu_band[1]), 4, 100)
     const mem = Math.max(node.mem_total, max((item) => item.swap_used ?? 0))
     const counts = axisTop(max((item) => Math.max(item.tcp ?? 0, item.udp ?? 0, item.procs ?? 0)), 8, Infinity)
@@ -362,32 +423,36 @@ export function NodeDetail({
       mem: binaryAxis(mem),
       counts: { domain: [0, counts], ticks: quarters(counts) },
       rate: snugRateAxis(
-        metricRows.reduce((lo, item) => Math.min(lo, item.rx, item.tx), Infinity),
-        max((item) => Math.max(item.rx_band[1], item.tx_band[1])),
+        visibleMetrics.reduce((lo, item) => Math.min(lo, item.net_rx ?? Infinity, item.net_tx ?? Infinity), Infinity),
+        max((item) => Math.max(item.rx_band[1] ?? 0, item.tx_band[1] ?? 0)),
       ),
     }
-  }, [metricRows, node.mem_total])
+  }, [visibleMetrics, node.mem_total])
 
   const has = useMemo(() => {
-    const rows = data?.metrics ?? []
+    const rows = visibleMetrics
     return {
       swap: node.swap_total > 0 && rows.some((item) => item.swap_used !== undefined),
       counts: rows.some((item) => item.tcp !== undefined || item.procs !== undefined),
     }
-  }, [data, node.swap_total])
+  }, [visibleMetrics, node.swap_total])
 
-  const gone = !node.online && step ? Math.floor(sinceSeen(node) / step) : 0
-  const lastMetric = metricRows.length ? metricRows[metricRows.length - 1].ts : undefined
-  const resourceWindow = useMemo(
-    () => windowOf(lastMetric, shownHours, step, gone),
-    [lastMetric, shownHours, step, gone],
-  )
+  // The extra point kept for drawing through the left edge is outside the displayed range.
+  const peak = useMemo(() => {
+    let rx: number | undefined
+    let tx: number | undefined
+    for (const row of visibleMetrics) {
+      if (row.rx_band[1] !== undefined) rx = Math.max(rx ?? 0, row.rx_band[1])
+      if (row.tx_band[1] !== undefined) tx = Math.max(tx ?? 0, row.tx_band[1])
+    }
+    return { cpu: null, net: rx === undefined && tx === undefined ? null : { rx, tx } }
+  }, [visibleMetrics])
 
   const availability = useMemo(() => {
-    const rows = metricRows
-    const count = Math.max(1, Math.min(narrow ? UPTIME_SLICES_NARROW : UPTIME_SLICES, rows.length))
-    return reporting(rows.map((r) => r.ts), resourceWindow, count, spacing)
-  }, [metricRows, narrow, resourceWindow, spacing])
+    if (tab !== "resources" || !data) return null
+    const count = Math.max(1, Math.min(narrow ? UPTIME_SLICES_NARROW : UPTIME_SLICES, data.metrics.length))
+    return reporting(reportingTimes(data), resourceWindow, count, spacing)
+  }, [tab, data, narrow, resourceWindow, spacing])
 
   const shownProbes = useMemo(
     () => pingSeries.filter((s) => !hiddenProbes.includes(s.id)),
@@ -427,13 +492,13 @@ export function NodeDetail({
   }, [pingSeries])
 
   const lastPing = pingRows.length ? pingRows[pingRows.length - 1].ts : undefined
-  const latencyWindow = useMemo(
-    () => windowOf(lastPing, shownHours, step, gone),
-    [lastPing, shownHours, step, gone],
-  )
+  const latencyWindow = resourceWindow
   const denseProbes = useMemo(() => isDense(pingRows, latencyWindow, plot), [pingRows, latencyWindow, plot])
 
-  const staging = tab === "resources" && !failed && !!data && data.metrics.length > 0 && drawnStage !== shownKey
+  const emptyResources = lastMetric === undefined || lastMetric < resourceWindow[0]
+  const emptyLatency = lastPing === undefined || lastPing < latencyWindow[0]
+  const compact = !!data && (!!failed || (tab === "latency" ? emptyLatency : emptyResources))
+  const staging = tab === "resources" && !failed && !!data && !emptyResources && drawnStage !== shownKey
   const dim = !!data && (stale || painted !== shownKey || staging)
 
   const showPrice = price && node.priced && node.sysConfig?.show_price !== false
@@ -461,9 +526,12 @@ export function NodeDetail({
   )
   const openLatencyTab = useCallback(() => {
     setTab("latency")
-    area.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    area.current?.querySelector<HTMLElement>("#node-tab-latency")?.focus({ preventScroll: true })
+    area.current?.scrollIntoView({ behavior: "smooth", block: "start" })
   }, [setTab])
   const pingNow = pingLines.length ? <PingSummaryLines lines={pingLines} layout={pingSettings.layout} onClick={openLatencyTab} /> : null
+  const showBilling = showPrice || showExpire || worth !== null
+  const hasPlan = showTf || showBilling
   const expired = days !== null && days < 0
   // `aside` marks the bracketed conversion, which follows the price without a separator.
   const renewal: { text: string; tone?: string; aside?: boolean }[] = [
@@ -486,91 +554,8 @@ export function NodeDetail({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-x-10 gap-y-6 max-sm:gap-y-4 md:grid-cols-2">
-        <Facts title={t("机器")}>
-          <Fact label={t("系统")} value={parts(node.os, node.kernel)} />
-          <Fact
-            label="CPU"
-            value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : t("{n} 核", { n: node.cpu_cores })}
-          />
-          <Fact label={t("内存 / 硬盘")} value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
-          <Fact
-            label={t("架构")}
-            value={parts(node.arch, node.virt !== "none" ? node.virt : "", m ? t("{n} 进程", { n: m.procs }) : "")}
-          />
-          <Fact label={t("负载")} value={m ? m.load.map((n) => n.toFixed(2)).join(" · ") : null} />
-          <Fact
-            label={t("Swap / 连接")}
-            value={
-              m
-                ? parts(node.swap_total > 0 ? pair(m.swap_used, node.swap_total) : "", `TCP ${m.tcp}`, `UDP ${m.udp}`)
-                : null
-            }
-          />
-          {node.online && node.diskIo && (
-            <Fact
-              label={t("磁盘 I/O")}
-              value={`${t("读")} ${bytes(node.diskIo.read_bps, 1)}/s · ${t("写")} ${bytes(node.diskIo.write_bps, 1)}/s · Util ${pct(node.diskIo.util.toFixed(1))}`}
-            />
-          )}
-          {node.gpuItems.length > 0 && (
-            <Fact
-              label="GPU"
-              value={node.gpuItems.map((g) => `${g.name}${typeof g.info === "number" ? ` (${g.info}%)` : ""}`).join(" · ")}
-            />
-          )}
-          <Fact
-            label={t("网络可达")}
-            value={parts(node.ipv4Ok ? t("IPv4 可达") : null, node.ipv6Ok ? t("IPv6 可达") : null)}
-          />
-          {node.routes.length > 0 && (
-            <Fact label={t("三网回程")} value={<RouteStrip routes={node.routes} className="justify-end" />} />
-          )}
-        </Facts>
-        <div className="min-w-0 space-y-6">
-          <Facts title={t("流量")}>
-            {showTf && (
-              <Fact
-                label={t("本期流量")}
-                value={[
-                  node.traffic_limit > 0 ? pair(used, node.traffic_limit) : `${bytes(used)} · ${FOREVER}`,
-                  node.traffic_limit > 0 ? t(TRAFFIC_MODES[node.traffic_mode] ?? "") : "",
-                ].filter(Boolean).join(" · ")}
-              />
-            )}
-            {showTf && <Fact label={t("流量重置")} value={reset ? `${reset.date} (UTC) · ${resetLabel}` : resetLabel} />}
-            <Fact label={t("实时速率")} value={m ? `↓ ${bytes(m.net_rx, 1)}/s · ↑ ${bytes(m.net_tx, 1)}/s` : null} />
-            {showTf && <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />}
-            <Fact label={t("延迟")} value={pingNow} />
-          </Facts>
-          {(showPrice || showExpire || worth !== null) && (
-            <Facts title={showPrice || worth !== null ? t("费用") : t("到期")}>
-              {renewal.length > 0 && <Fact
-                label={showPrice ? t("续费") : t("到期")}
-                value={renewal.map((part, i) => (
-                  <span key={i}>
-                    {i > 0 && (part.aside ? (getLang() === "zh" || getLang() === "zh-TW" ? "" : " ") : renewal[i - 1].aside ? (getLang() === "en" ? " · " : "· ") : " · ")}
-                    <span className={`whitespace-nowrap ${part.tone ?? ""}`}>{part.text}</span>
-                  </span>
-                ))}
-              />}
-              <Fact
-                label={t("剩余价值")}
-                value={
-                  worth !== null ? (
-                    days === null ? both(worth) : `${both(worth)} · ${t("剩 {n} 天", { n: days })}`
-                  ) : showPrice && days !== null && days <= 0 && node.price > 0 ? (
-                    <span className="text-warn">{days === 0 ? t("今天到期") : t("已过期 {n} 天", { n: -days })}</span>
-                  ) : null
-                }
-              />
-            </Facts>
-          )}
-          {node.unlock && <UnlockTable info={node.unlock} />}
-        </div>
-      </div>
-
-      <div ref={area} id="node-charts" className="space-y-3 scroll-mt-4 border-t pt-3">
+      {m && <LiveOverview node={node} metrics={m} />}
+      <div ref={area} id="node-charts" className={`space-y-3 scroll-mt-4${m ? " border-t pt-3" : ""}`}>
         <div
           role="tablist"
           aria-label={t("图表")}
@@ -659,14 +644,14 @@ export function NodeDetail({
         id="node-tabpanel"
         role="tabpanel"
         aria-labelledby={`node-tab-${tab}`}
-        style={minHeight ? { minHeight } : undefined}
+        style={!compact && minHeight ? { minHeight } : undefined}
       >
         <div ref={content}>
           {!data || !chartsMounted ? (
             tab === "latency" ? (
               <div className="space-y-3" aria-busy>
                 <Skeleton className={`${LATENCY_HEIGHT} w-full`} />
-                <Skeleton className="mx-auto h-7 w-64" />
+                <Skeleton className="mx-auto h-7 w-64 max-w-full" />
               </div>
             ) : (
               <ResourceSkeleton />
@@ -674,7 +659,7 @@ export function NodeDetail({
           ) : (
             <div aria-busy={dim} className={`transition-opacity duration-300 ${dim ? "opacity-60" : ""}`}>
               {failed ? (
-                <Placeholder className={LATENCY_HEIGHT} tone="error">
+                <Placeholder className={EMPTY_HEIGHT} tone="error">
                   <span>{t("读取历史数据失败：")}{t(failed)}</span>
                   <button
                     type="button"
@@ -685,8 +670,8 @@ export function NodeDetail({
                   </button>
                 </Placeholder>
               ) : tab === "latency" ? (
-                pingSeries.length === 0 ? (
-                  <Placeholder className={LATENCY_HEIGHT}>{t("这段时间没有延迟数据")}</Placeholder>
+                emptyLatency ? (
+                  <Placeholder className={EMPTY_HEIGHT}>{t("这段时间没有延迟数据")}</Placeholder>
                 ) : (
                   <div className="space-y-3">
                     <div className={`w-full text-muted-foreground ${LATENCY_HEIGHT}`}>
@@ -742,8 +727,8 @@ export function NodeDetail({
                     </div>
                   </div>
                 )
-              ) : data.metrics.length === 0 ? (
-                <Placeholder className={LATENCY_HEIGHT}>{t("这段时间没有历史数据")}</Placeholder>
+              ) : emptyResources ? (
+                <Placeholder className={EMPTY_HEIGHT}>{t("这段时间没有历史数据")}</Placeholder>
               ) : (
                 <ResourceCharts
                   rows={chartRows}
@@ -768,6 +753,104 @@ export function NodeDetail({
           )}
         </div>
       </div>
+
+      <div className={`grid gap-x-10 gap-y-5 border-t pt-5${hasPlan ? " md:grid-cols-2" : ""}`}>
+        <Facts title={t("机器")}>
+          <Fact label={t("系统")} value={parts(node.os, node.kernel)} />
+          <Fact
+            label="CPU"
+            value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : node.cpu_cores > 0 ? t("{n} 核", { n: node.cpu_cores }) : t("等待首次上报")}
+          />
+          <Fact label={t("内存 / 硬盘")} value={deployed(node) ? `${bytes(node.mem_total)} / ${bytes(node.disk_total)}` : null} />
+          <Fact
+            label={t("架构")}
+            value={parts(node.arch, node.virt !== "none" ? node.virt : "", m ? t("{n} 进程", { n: m.procs }) : "")}
+          />
+          <Fact label={t("负载")} value={m ? m.load.map((n) => n.toFixed(2)).join(" · ") : null} />
+          <Fact
+            label={t("Swap / 连接")}
+            value={
+              m
+                ? parts(node.swap_total > 0 ? pair(m.swap_used, node.swap_total) : "", `TCP ${m.tcp}`, `UDP ${m.udp}`)
+                : null
+            }
+          />
+          {node.online && node.diskIo && (
+            <Fact
+              label={t("磁盘 I/O")}
+              value={`${t("读")} ${bytes(node.diskIo.read_bps, 1)}/s · ${t("写")} ${bytes(node.diskIo.write_bps, 1)}/s · Util ${pct(node.diskIo.util.toFixed(1))}`}
+            />
+          )}
+          {node.gpuItems.length > 0 && (
+            <Fact
+              label="GPU"
+              value={node.gpuItems.map((g) => `${g.name}${typeof g.info === "number" ? ` (${g.info}%)` : ""}`).join(" · ")}
+            />
+          )}
+          <Fact
+            label={t("网络可达")}
+            value={parts(node.ipv4Ok ? t("IPv4 可达") : null, node.ipv6Ok ? t("IPv6 可达") : null)}
+          />
+        </Facts>
+        {hasPlan && (
+          <div className="min-w-0 space-y-6">
+            {showTf && (
+              <Facts title={t("流量")}>
+                <Fact
+                  label={t("本期流量")}
+                  value={[
+                    node.traffic_limit > 0 ? pair(used, node.traffic_limit) : `${bytes(used)} · ${t(FOREVER)}`,
+                    node.traffic_limit > 0 ? t(TRAFFIC_MODES[node.traffic_mode] ?? "") : "",
+                  ].filter(Boolean).join(" · ")}
+                />
+                <Fact label={t("流量重置")} value={reset ? `${reset.date} (UTC) · ${resetLabel}` : resetLabel} />
+                <Fact label={t("累计流量")} value={`↓ ${bytes(node.total_rx)} · ↑ ${bytes(node.total_tx)}`} />
+              </Facts>
+            )}
+            {showBilling && (
+              <Facts title={showPrice || worth !== null ? t("费用") : t("到期")}>
+                {renewal.length > 0 && <Fact
+                  label={showPrice ? t("续费") : t("到期")}
+                  value={renewal.map((part, i) => (
+                    <span key={i}>
+                      {i > 0 && (part.aside ? (getLang() === "zh" || getLang() === "zh-TW" ? "" : " ") : renewal[i - 1].aside ? (getLang() === "en" ? " · " : "· ") : " · ")}
+                      <span className={`whitespace-nowrap ${part.tone ?? ""}`}>{part.text}</span>
+                    </span>
+                  ))}
+                />}
+                <Fact
+                  label={t("剩余价值")}
+                  value={
+                    worth !== null ? (
+                      days === null ? both(worth) : `${both(worth)} · ${t("剩 {n} 天", { n: days })}`
+                    ) : showPrice && days !== null && days <= 0 && node.price > 0 ? (
+                      <span className="text-warn">{days === 0 ? t("今天到期") : t("已过期 {n} 天", { n: -days })}</span>
+                    ) : null
+                  }
+                />
+              </Facts>
+            )}
+          </div>
+        )}
+      </div>
+
+      {(node.routes.length > 0 || pingNow) && (
+        <div className={`grid gap-x-10 gap-y-4 border-t pt-5${node.routes.length && pingNow ? " md:grid-cols-2" : ""}`}>
+          {node.routes.length > 0 && (
+            <section className="min-w-0">
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("三网回程")}</h3>
+              <RouteStrip routes={node.routes} />
+            </section>
+          )}
+          {pingNow && (
+            <section className="@container min-w-0 text-[13px]">
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("延迟")}</h3>
+              {pingNow}
+            </section>
+          )}
+        </div>
+      )}
+      {node.unlock && <UnlockTable info={node.unlock} />}
     </div>
   )
 }

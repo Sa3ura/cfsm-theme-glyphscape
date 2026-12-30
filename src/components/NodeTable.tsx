@@ -1,13 +1,13 @@
 import { memo, type ReactNode } from "react"
 
 import { PingCell, type OpenNode } from "@/components/CardPing"
-import { Country } from "@/components/NodeCard"
+import { billingDay, Country } from "@/components/NodeCard"
 import { NodeLink } from "@/components/NodeLink"
 import { RouteStrip } from "@/components/RouteBadge"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, type Rates } from "@/lib/cost"
-import { HOT, TRAFFIC_WARN, type SortKey } from "@/lib/filter"
+import { canSort, HOT, TRAFFIC_WARN, type SortKey } from "@/lib/filter"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficResetLabel, nextTrafficReset, uptime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { daysLeft, deployed, monthUsage, showsTraffic, visibleRemaining } from "@/lib/nodeStatus"
@@ -94,8 +94,14 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen, s
 }) {
   // One column for every site: it stays while any of them shows traffic.
   const traffic = nodes.some(showsTraffic)
+  const day = billingDay()
   const hasRemaining = price && nodes.some((n) => visibleRemaining(n) !== null)
-  const billingLabel = price ? (hasRemaining ? t("价格 · 剩余") : t("价格")) : t("到期")
+  // Free and one-off plans have a price label but no monthly rate to rank.
+  const hasPrice = price && nodes.some((n) => n.priced && n.sysConfig?.show_price !== false)
+  const priceSort = canSort(nodes, "price", price, ping)
+  const expirySort = canSort(nodes, "expiry", price, ping)
+  const billingLabel = hasPrice ? (hasRemaining ? t("价格 · 剩余") : t("价格"))
+    : hasRemaining ? t("剩余价值") : expirySort ? t("到期") : "—"
   const sorting = { sort, onSort }
   return (
     <Card className="node-table-container flex-col bg-card">
@@ -109,10 +115,12 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen, s
           <SortHeader label={t("网速")} sortKey="speed" {...sorting} />
           {ping && <SortHeader label={t("延迟")} sortKey="ping" {...sorting} />}
           {traffic && <SortHeader label={t("本期流量")} sortKey="traffic" {...sorting} />}
-          <SortHeader label={billingLabel} sortKey={price ? "price" : "expiry"} {...sorting} />
+          {priceSort || (expirySort && !hasPrice && !hasRemaining)
+            ? <SortHeader label={billingLabel} sortKey={priceSort ? "price" : "expiry"} {...sorting} />
+            : <span role="columnheader">{billingLabel}</span>}
         </div>
         {nodes.map((n) => (
-          <Row key={n.id} n={n} price={price} ping={ping} traffic={traffic} rates={rates} primary={primary} onOpen={onOpen} />
+          <Row key={n.id} n={n} billingDay={day} price={price} ping={ping} traffic={traffic} rates={rates} primary={primary} onOpen={onOpen} />
         ))}
       </div>
     </Card>
@@ -120,6 +128,7 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen, s
 }
 
 const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen }: {
+  billingDay: string
   n: Node
   price: boolean
   ping: boolean
@@ -169,7 +178,7 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
       <TableCell cell="node">
         <div className="flex min-w-0 items-center gap-2">
           <Country node={n} />
-          <span className="truncate text-sm font-medium" data-tip={n.name} data-tip-overflow="">
+          <span className="node-table-name truncate text-sm font-medium" data-tip={n.name} data-tip-overflow="">
             <NodeLink id={n.id}>{n.name}</NodeLink>
           </span>
         </div>
@@ -247,10 +256,9 @@ const Row = memo(function Row({ n, price, ping, traffic, rates, primary, onOpen 
           </div>
         )}
         {(showExpire || left !== null) && (
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
-            {left !== null && `${t("剩余")} ${worth ? pick(worth) : money(left, code)}`}
-            {left !== null && showExpire && " · "}
-            {showExpire && <span className={expiry?.tone === "hot" ? "text-hot" : expiry?.tone === "warn" ? "text-warn" : undefined}>
+          <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+            {left !== null && <span>{t("剩余")} {worth ? pick(worth) : money(left, code)}</span>}
+            {showExpire && <span className={cn("text-pretty", expiry?.tone === "hot" ? "text-hot" : expiry?.tone === "warn" ? "text-warn" : undefined)}>
               {days === null ? t("长期") : days < 0 ? t("已过期 {n} 天", { n: -days }) : days === 0 ? t("今天到期") : t("{n} 天到期", { n: days })}
             </span>}
           </div>

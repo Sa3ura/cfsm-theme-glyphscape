@@ -169,7 +169,8 @@ function pickHeroPeak(online: Node[], metric: HeroPeak): HeroPeakInfo | null {
         }
       }
     } else if (metric === "net") {
-      const bw = m.net_rx + m.net_tx
+      if (m.net_rx == null && m.net_tx == null) continue
+      const bw = (m.net_rx ?? 0) + (m.net_tx ?? 0)
       if (!best || bw > best.value) {
         best = {
           node: n,
@@ -215,7 +216,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: Nod
   const showExpiry = nodes.length === 0 || expiring.length > 0
   const showCost = cost && (nodes.length === 0 || priced.length > 0)
   const history = throughput(nodes.map((n) => n.id))
-  const now = history.at(-1) ?? { rx: 0, tx: 0 }
+  const now = history.at(-1)
   const wrong = headlines(nodes)
   const busiest = wrong.length ? null : pickHeroPeak(online, peak)
   const link = { onOpen, onPrefetch }
@@ -274,7 +275,7 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: Nod
           <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-1 max-[25rem]:w-full">
             <span className="shrink-0">{busiest.label}</span>
             <NodeName node={busiest.node} {...link} />
-            {busiest.rx !== undefined && busiest.tx !== undefined ? (
+            {busiest.rx !== undefined || busiest.tx !== undefined ? (
               <span
                 className="tnum inline-flex shrink-0 items-center gap-2 self-center whitespace-nowrap text-foreground"
                 data-tip={busiest.tip}
@@ -299,15 +300,17 @@ function Overview({ nodes, cost, rates, primary, peak, onOpen, onPrefetch }: Nod
 
       <div className={cn(grid, "mt-4 gap-y-4 sm:mt-7")}>
         {[
-          { label: tk("实时下行"), value: now.rx, Icon: InIcon, tone: "text-rx" },
-          { label: tk("实时上行"), value: now.tx, Icon: OutIcon, tone: "text-tx" },
+          { label: tk("实时下行"), value: now?.rx ?? null, Icon: InIcon, tone: "text-rx" },
+          { label: tk("实时上行"), value: now?.tx ?? null, Icon: OutIcon, tone: "text-tx" },
         ].map(({ label, value, Icon, tone }) => (
           <div key={label} className={COLUMN}>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Icon className={cn("size-3.5", tone)} />
               {t(label)}
             </div>
-            <RollingFigure value={value} format={rate} className="mt-1.5 block text-[clamp(1.375rem,7vw,1.875rem)]/none font-medium tracking-tight sm:text-4xl/none md:text-5xl/none" />
+            <div className="mt-1.5 text-[clamp(1.375rem,7vw,1.875rem)]/none font-medium tracking-tight sm:text-4xl/none md:text-5xl/none">
+              {value === null ? <Figure text="—" /> : <RollingFigure value={value} format={rate} />}
+            </div>
           </div>
         ))}
       </div>

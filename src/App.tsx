@@ -29,7 +29,7 @@ import {
   writeLocalPrefs,
   type Config
 } from "@/lib/config"
-import { isSortKey, narrow, NO_FILTERS, type Filters } from "@/lib/filter"
+import { canSort, isSortKey, narrow, NO_FILTERS, type Filters } from "@/lib/filter"
 import { applyPalette, applyScene, canCrossFade, transitionPalette, transitionScene } from "@/lib/palette"
 import { chunk } from "@/lib/chunk"
 import { loadPondEngine, preloadPond } from "@/lib/pond"
@@ -495,7 +495,7 @@ export default function App() {
     [nodes],
   )
   const selected = sorted.find((n) => n.id === open || n.rawId === open)
-  const effectiveSort = filters.sort === "ping" && !config.show_ping ? "default" : filters.sort
+  const effectiveSort = canSort(sorted, filters.sort, config.show_price, config.show_ping) ? filters.sort : "default"
   const effectiveGroup = config.show_groups ? filters.group : null
   const pingRanks = usePingRanks(sorted, effectiveSort === "ping" && open === null, pingSettings)
   const query = useDeferredValue(filters.query)
@@ -770,6 +770,7 @@ export default function App() {
                     shown={view.shown}
                     counts={view.counts}
                     filters={filters}
+                    effectiveSort={effectiveSort}
                     onFilters={setFilters}
                     onOpen={go}
                     onPrefetch={prefetchDetail}

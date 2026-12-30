@@ -62,6 +62,92 @@ describe("NodeTable", () => {
     return { host, rows, done }
   }
 
+  it("excludes cached offline probes before ranking, preserving zero and timeout", async () => {
+    const { usePingRanks } = await import("@/components/CardPing")
+    const nodes = [
+      raw("offline", { last_updated: Date.now() - 600_000, ping_ct: 2, loss_ct: 0 }),
+      raw("online", { ping_ct: 30, loss_ct: 0 }),
+      raw("zero", { ping_ct: 0, loss_ct: 0 }),
+      raw("timeout", { ping_ct: null, loss_ct: 100 }),
+    ].map((s) => adapter.serverToNode(s))
+    function Ranks() {
+      const ranks = usePingRanks(nodes, true, { show: true, probes: "ct", layout: "rows", style: "blocks", emptyMode: "compact" })
+      return Array.from(ranks, ([id, rank]) => `${id}=${rank}`).join(",")
+    }
+    const host = document.createElement("div")
+    const root = dom.createRoot(host)
+    try {
+      act(() => root.render(<Ranks />))
+      expect(host.textContent).toBe("online=30,zero=0,timeout=Infinity")
+    } finally {
+      act(() => root.unmount())
+    }
+  })
+
+  it("keeps free plans visible and scopes sort choices to filtered sites", async () => {
+    const { NodeList } = await import("@/components/NodeList")
+    const { NO_FILTERS } = await import("@/lib/filter")
+    const free = adapter.serverToNode(raw("free", { price: "-1", sysConfig: { show_expire: false, show_tf: false } }))
+    const paid = adapter.serverToNode(raw("paid", { price: "12", billing_cycle: "monthly" }))
+    const host = document.createElement("div")
+    const root = dom.createRoot(host)
+    const render = (nodes: typeof free[]) => act(() => root.render(
+      <NodeList nodes={nodes} shown={[free]} groups={[]} ungrouped={nodes.length} group={null}
+        counts={{ offline: 0, traffic: 0, private: 0, expiring: 0 }} filters={{ ...NO_FILTERS, query: "free", sort: "price" }}
+        effectiveSort="price" onFilters={vi.fn()} onOpen={vi.fn()} toolbar price ping view="table" onView={vi.fn()}
+        rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }} primary="CNY" />,
+    ))
+    try {
+      render([free])
+      expect(host.querySelector('[data-cell="billing"]')?.textContent).toContain("免费")
+      render([free, paid])
+      const button = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
+      expect(button.textContent).toContain("默认排序")
+      act(() => button.click())
+      const choices = host.querySelector('[role="menu"]')!.textContent
+      expect(choices).toContain("网速")
+      expect(choices).not.toMatch(/价格|流量|到期/)
+    } finally {
+      act(() => root.unmount())
+    }
+  })
+
+  it.each(["cards", "table"] as const)("refreshes billing at local and UTC midnight on reused %s", async (view) => {
+    const { NodeList } = await import("@/components/NodeList")
+    const { NO_FILTERS } = await import("@/lib/filter")
+    const saved = Date.now()
+    const host = document.createElement("div")
+    const root = dom.createRoot(host)
+    const onOpen = vi.fn()
+    const rates = { cny: { CNY: 1, USD: 7 }, date: "", live: false }
+    const midnight = new Date(2027, 0, 9).getTime()
+    vi.setSystemTime(midnight - 1000)
+    const node = adapter.serverToNode(raw("same", { price: "7", currency: "USD", billing_cycle: "monthly", expire_date: "2027-01-09" }))
+    const drawAt = (ms: number) => {
+      vi.setSystemTime(ms)
+      act(() => root.render(
+        <NodeList nodes={[node]} shown={[node]} groups={[]} ungrouped={1} group={null}
+          counts={{ offline: 0, traffic: 0, private: 0, expiring: 0 }} filters={NO_FILTERS}
+          effectiveSort="default" onFilters={vi.fn()} onOpen={onOpen} toolbar={false} price ping={false}
+          view={view} onView={vi.fn()} rates={rates} primary="CNY" />,
+      ))
+      return host.querySelector("[data-node]")!
+    }
+    try {
+      const row = drawAt(midnight - 1000)
+      expect(row.textContent).toContain("剩余")
+      expect(drawAt(midnight + 1000)).toBe(row)
+      expect(row.textContent).toContain("今天到期")
+      expect(row.textContent).not.toContain("剩余")
+      const utc = Date.UTC(2027, 0, 9)
+      expect(drawAt(utc - 1000).querySelector('[data-tip$="(UTC)"]')?.getAttribute("data-tip")).toContain("2027-01-09")
+      expect(drawAt(utc + 1000).querySelector('[data-tip$="(UTC)"]')?.getAttribute("data-tip")).toContain("2027-02-09")
+    } finally {
+      act(() => root.unmount())
+      vi.setSystemTime(saved)
+    }
+  })
+
   it("shows traffic and the reset day where the admin allows it", () => {
     const { host, rows, done } = draw([raw("a")])
     expect(host.textContent).toContain("本期流量")
@@ -138,6 +224,35 @@ describe("NodeTable", () => {
       expect(rows[1].querySelector('[data-cell="traffic"]')?.textContent).toContain("29 天后重置")
     } finally {
       done()
+    }
+  })
+
+  it.each(["0", "-1"])("keeps the price header for filtered free nodes (%s) without a monthly sort", (price) => {
+    for (const show_expire of [true, false]) {
+      const { host, rows, done } = draw([raw("free", { price, sysConfig: { show_expire } })], { price: true, onSort: vi.fn() })
+      try {
+        const header = [...host.querySelectorAll('[role="columnheader"]')].at(-1)!
+        expect(header.textContent).toBe("价格")
+        expect(header.querySelector("button")).toBeNull()
+        expect(rows[0].querySelector('[data-cell="billing"]')?.textContent).toContain("免费")
+      } finally {
+        done()
+      }
+    }
+  })
+
+  it("does not offer sorting by hidden billing fields, even with an admin remaining value", () => {
+    const server = raw("a", { price: "30", currency: "CNY", billing_cycle: "monthly",
+      expire_date: "2026-12-31", sysConfig: { show_price: false, show_expire: false } })
+    for (const admin of [false, true]) {
+      const { host, done } = draw([server], { price: true, onSort: vi.fn() }, admin)
+      try {
+        const header = [...host.querySelectorAll('[role="columnheader"]')].at(-1)!
+        expect(header.querySelector("button")).toBeNull()
+        expect(header.textContent).toBe(admin ? "剩余价值" : "—")
+      } finally {
+        done()
+      }
     }
   })
 

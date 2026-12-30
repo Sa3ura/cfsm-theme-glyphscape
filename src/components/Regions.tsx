@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react"
+import { Component, lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { chunk, persist } from "@/lib/chunk"
 import { Flag } from "@/components/Flag"
@@ -74,6 +74,9 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
 }) {
   const [all, setAll] = useState(false)
   const phone = useNarrow()
+  const chipsRef = useRef<HTMLDivElement>(null)
+  const hintId = useId()
+  const [overflowing, setOverflowing] = useState(false)
 
   const regions = useMemo(() => {
     const by = new Map<string, { code: string; count: number; online: number }>()
@@ -88,6 +91,22 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
     // The order met breaks a tie, so chips do not swap places as nodes come and go.
     return [...by.values()].sort((a, b) => b.count - a.count)
   }, [nodes])
+
+  const chipCodes = phone && chips ? regions.map((r) => r.code).join(",") : ""
+  useLayoutEffect(() => {
+    const row = chipsRef.current
+    if (!chipCodes || !row) {
+      setOverflowing(false)
+      return
+    }
+    const measure = () => setOverflowing(row.scrollWidth > row.clientWidth + 1)
+    measure()
+    const watcher = new ResizeObserver(measure)
+    watcher.observe(row)
+    for (const chip of row.children) watcher.observe(chip)
+    return () => watcher.disconnect()
+  }, [chipCodes])
+  const showScrollHint = Boolean(chipCodes) && overflowing
 
   // A country this theme has no place for still has its chip; it only lacks a marker.
   const markers = useMemo(
@@ -112,12 +131,12 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
     <div data-pond-avoid="" data-sky-ignore="" className="flex min-w-0 flex-col items-center gap-1 sm:gap-4 lg:w-[28.5rem]">
       {globe && <GlobeBoundary markers={markers} selected={selected} onPick={onPick} />}
       {chips && regions.length > 0 && (
-        // Below sm, one row that scrolls sideways (bleeding to the screen's
-        // edges, so a chip cut off there says there are more), rather than
-        // three or four wrapped rows pushing the first card further down.
+        // A single scrolling row keeps the first card close on narrow screens.
         <div
+          ref={chipsRef}
           role="group"
           aria-label={t("地区")}
+          aria-describedby={showScrollHint ? hintId : undefined}
           className="region-chips flex max-w-[28.5rem] flex-wrap justify-center gap-1.5 md:max-lg:max-w-[34rem] max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:max-w-none max-sm:flex-nowrap max-sm:justify-start max-sm:overflow-x-auto max-sm:px-4 max-sm:py-0.5 max-sm:[scrollbar-width:none]"
         >
           {(phone ? regions : listed).map((r) => {
@@ -144,6 +163,12 @@ export function Regions({ nodes, selected, onPick, globe = true, chips = true }:
             </button>
           )}
         </div>
+      )}
+      {showScrollHint && (
+        <span id={hintId} className="flex items-center gap-1 text-[11px] text-muted-foreground sm:hidden">
+          <span aria-hidden>↔</span>
+          {t("滑动查看更多地区")}
+        </span>
       )}
     </div>
   )

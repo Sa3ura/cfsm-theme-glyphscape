@@ -204,8 +204,8 @@ export function serverToNode(s: Server, siteConfig?: Partial<SiteConfig> | null,
   const hasReported = Number(s.cpu_cores || 0) > 0 || ramTotalBytes > 0 || diskTotalBytes > 0 || lastUpdatedMs > 0
   const lastSeenSec = lastUpdatedMs > 0 ? Math.floor(lastUpdatedMs / 1000) : 0
   const lastSeenAgo = lastUpdatedMs > 0 ? Math.max(0, Math.floor((Date.now() - lastUpdatedMs) / 1000)) : null
-  const rxSpeed = Math.max(0, Number(s.net_in_speed || 0))
-  const txSpeed = Math.max(0, Number(s.net_out_speed || 0))
+  const rxSpeed = networkRate(s.net_in_speed)
+  const txSpeed = networkRate(s.net_out_speed)
   const totalRx = Math.max(0, Number(s.net_rx || 0))
   const totalTx = Math.max(0, Number(s.net_tx || 0))
   const monthRx = Math.max(0, Number(s.net_rx_monthly || 0))
@@ -312,8 +312,10 @@ export type MappedHistory = {
     cpu: number
     mem_used: number
     disk_used: number
-    net_rx: number
-    net_tx: number
+    net_rx?: number
+    net_tx?: number
+    net_rx_max?: number
+    net_tx_max?: number
     swap_used?: number
     tcp?: number
     udp?: number
@@ -331,6 +333,13 @@ export type MappedHistory = {
   rows: HistoryMetricRow[]
 }
 
+// A missing direction breaks only its own curve. A reported zero is a real sample.
+function networkRate(value: unknown): number | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined
+  const n = Number(value)
+  return Number.isFinite(n) && n >= 0 ? n : undefined
+}
+
 export function mapHistoryToGlyphscape(
   rows: HistoryMetricRow[],
   node: Node,
@@ -343,8 +352,8 @@ export function mapHistoryToGlyphscape(
     cpu: Math.max(0, Number(r.cpu ?? 0)),
     mem_used: Math.max(0, Number(r.ram_used ?? 0)) * MB,
     disk_used: Math.max(0, Number(r.disk_used ?? 0)) * MB,
-    net_rx: Math.max(0, Number(r.net_in_speed ?? 0)),
-    net_tx: Math.max(0, Number(r.net_out_speed ?? 0)),
+    net_rx: networkRate(r.net_in_speed),
+    net_tx: networkRate(r.net_out_speed),
     swap_used: r.swap_used !== undefined ? Math.max(0, Number(r.swap_used)) * MB : undefined,
     tcp: r.tcp_conn !== undefined ? Math.max(0, Number(r.tcp_conn)) : undefined,
     udp: r.udp_conn !== undefined ? Math.max(0, Number(r.udp_conn)) : undefined,
