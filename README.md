@@ -4,106 +4,138 @@
 
 ![字景 · Glyphscape 封面](docs/screenshots/cover.jpg)
 
-为 **[CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor/)** 移植的「字景 · Glyphscape」状态页主题：保留页首可切换的 **锦鲤池塘** / **幽灵鬼域** 双字符场景、点阵地球仪、首页多样式三网延迟展示（色块 / 折线 / 数值）、双币种成本折算与详情页历史图表，并面向 CF-Server-Monitor 公开接口与 D1 配额策略完成原生重构。
+字景是适用于 [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) 的状态页主题。首页用点阵地球仪和节点卡片展示在线状态、实时网速、延迟与费用。点击节点可查看资源历史，点击延迟区域可直接查看网络延迟图。
+
+## 快速安装
+
+在 CF-Server-Monitor 管理后台的 **外观 → 自定义主题 URL** 中粘贴以下地址并保存。使用已有的 Worker 即可，无需自行构建。
+
+```text
+https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/dist
+```
+
+- **跟随更新**　使用上面的 `dist` 分支地址。分支内容可能缓存约 1 小时。
+- **固定版本或回退**　在 [dist 提交记录](https://github.com/Sa3ura/cfsm-theme-glyphscape/commits/dist/) 中找到目标构建，复制完整的 40 位提交 SHA，将地址末尾的 `dist` 替换为该 SHA。请使用构建分支的提交，`main` 存放的是源码。
+
+保存后打开站点首页，确认节点出现、网速随上报更新。切换版本后若遇到旧页面或脚本 404，请看下方「常见问题」。
 
 ## 界面预览
+
+### 桌面端
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home-pond-light-overview.png" alt="锦鲤池塘 · 浅色总览" /><br />
-      <sub><b>锦鲤池塘（浅色）</b> — 页首总览、点阵地球仪与节点网格</sub>
+      <img src="docs/screenshots/home-pond-light-overview.png" alt="锦鲤池塘 · 浅色总览与节点卡片" /><br />
+      <sub><b>锦鲤池塘（浅色）</b> — 页首实时网速曲线、点阵地球仪与节点卡片（回程徽标、解锁标签、色块延迟与补位流量图）</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home-wraith-dark.png" alt="幽灵鬼域 · 深色主页延迟曲线" /><br />
-      <sub><b>幽灵鬼域（深色）</b> — 幽灵背景与首页三网延迟折线</sub>
+      <img src="docs/screenshots/home-wraith-dark.png" alt="幽灵鬼域 · 深色主页与延迟曲线" /><br />
+      <sub><b>幽灵鬼域（深色）</b> — 幽灵背景、暗色地球仪与首页三网延迟折线</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/settings-panel.png" alt="显示偏好设置面板" /><br />
-      <sub><b>显示偏好面板</b> — 支持访客本地调节与管理员全站默认保存</sub>
+      <sub><b>显示偏好面板</b> — 界面语言、线路排序、无三网卡片模式与管理员全站默认保存</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/node-detail.png" alt="节点详情与网络延迟图表" /><br />
-      <sub><b>节点详情页</b> — 多探针延迟折线、削峰与时间窗口缩放</sub>
+      <img src="docs/screenshots/node-detail.png" alt="节点详情与资源监控图表" /><br />
+      <sub><b>节点详情页（资源）</b> — 在线率条、CPU / 内存与上下行镜像网络速率图</sub>
     </td>
   </tr>
 </table>
 
-## 特性亮点
+### 移动端
 
-- **双字符场景与丝滑配色切换**：支持「锦鲤池塘（暖纸 / 暖墨）」「幽灵鬼域（阴天 / 长夜）」与「关闭」，管理员可在设置菜单指定全站默认场景；切换场景或深浅色时采用 View Transition 淡出与字符水波涟漪效果。
-- **首页延迟多样式与零额外历史轮询**：
-  - 支持 **色块**（20 格延迟条）、**曲线**（多线路迷你 SVG 折线图）与 **数值** 三种样式，可选 **单列** 或 **双列**（2×2 网格）排列。
-  - 后台开启「首页显示节点详情」时首屏直接渲染近 2 小时窗口；关闭时在前端内存通过 WebSocket `batchUpdate` 实时累积绘制，绝不从首页轮询 `/api/history/all`。
-- **三网回程线路徽标**：
-  - 延迟行旁以徽标标出电信 / 联通 / 移动的线路（CN2 GIA、9929、CMIN2 等），颜色区分档次（优质 / 优化 / 普通）。
-  - 线路字段目前由 [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) 分支提供（由节点上的 `route-check.sh` 检测）；后端没有这些字段时不显示，其余功能不受影响。
-- **流媒体 / AI 解锁**：
-  - 卡片上以一排短标签（NF、D+、YT、GPT、Claude、Gemini、TikTok）标出各服务的解锁情况：绿色解锁，黄色部分解锁（Netflix 仅自制剧、ChatGPT 仅网页、Disney+ 即将上线），灰色划线为不可用，虚线框为检测失败；IPv4 / IPv6 取较好的一个，悬停可看两边的结果、地区与检测时间。
-  - 节点详情页按服务 × IPv4 / IPv6 列出完整结果。检测超过 7 天的结果会变淡并标注「可能已过时」。
-  - 结果由 [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) 分支节点上的 `unlock-check.sh` 上报；匿名访客要在后台开启「公开显示解锁结果」后才能看到。后端没有这个字段时不显示。
-- **无三网卡片的对齐方式**：未配置三网探针的节点卡片支持 **自动**（默认：有节点显示延迟时补位，否则紧凑）、**紧凑**（自然收口）、**补位**（改画该节点的实时上下行流量曲线）与 **占位**（同样式的空骨架）。
-- **离线卡片**：离线节点的数据模糊成骨架，中间显示「离线 N 分」与最后上报时间；未接入的节点单独标示。
-- **卡片 / 表格两种视图**，页首状态栏可展示 **CPU / 内存 / 带宽** 最高的节点。按住 Ctrl / ⌘ / Shift 点击、鼠标中键点击，或用键盘按 Ctrl / ⌘ / Shift + Enter，可在新标签页打开节点（从延迟区域打开时直接进入「网络延迟」页）；节点名称是真正的链接，可右键复制地址。
-- **实时连接状态与离线判定**：
-  - 实时连接断开超过 5 秒时，页面底部提示「实时连接已断开，数据可能已过时」并提供「立即重连」；达到站点设定的单次会话时长上限时，可一键「恢复实时推送」。
-  - 连接静默时会发送心跳，长时间无回应即视为断开并自动重连；断开 10 秒以上的，重连后会重新加载节点数据，补上断线期间的变化。
-  - 节点停止上报超过 5 分钟即标为离线，无需等待新的推送；多站点部署时，某个站点断线不影响其他站点的判定。
-  - 首次加载节点列表失败时，显示失败原因与「重试」按钮。
-- **详情页实时图表**：「10 分钟」「30 分钟」「1 小时」范围会随 WebSocket 推送持续向前延伸，不额外请求后端；6 小时及以上的范围是后端按时段聚合的数据，只在打开页面或切换范围时读取。在线率与折线采用同一断点规则，上报间隔不固定的节点不会被误判为掉线。
-- **三语界面**：简体中文、繁體中文与 English。语言依次跟随访客在后台管理面板选择的语言（两边同步）、后台的默认语言与浏览器语言；后台的日文、印尼文、法文、西班牙文暂以英文显示。
-- **后台设置深度联动**：同步管理端上传的站点 Logo / Favicon、默认配色、语言，以及后台「显示选项」中的价格、到期时间、流量配额开关；完整支持 1 秒节流 WS 实时推送、`visibilitychange` 省流休眠和 4 种访问鉴权组合（`is_public × turnstile_enabled`）。
-- **双币种成本与交互式点阵地球仪**：
-  - 按国家/地区聚合节点并高亮在线/离线状态。
-  - 月均支出与剩余价值按 `CNY / USD` 折算，识别后台提供的全部货币符号（`$`、`¥`、`€`、`A$`、`¥JPY`、`₩` 等）与月付至五年付的全部计费周期。
-  - 汇率每日更新，优先使用后台 CSP 默认放行的来源（open.er-api.com、Frankfurter），每小时最多请求一次；请求失败时使用内置汇率。
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-pond-light.png" alt="移动端浅色总览与可滑动地区栏" /><br />
+      <sub><b>移动端总览（浅色）</b> — 紧凑页首、实时曲线与可横向滑动的地区栏</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-wraith-dark.png" alt="移动端深色卡片与离线模糊遮罩" /><br />
+      <sub><b>移动端卡片与离线态（深色）</b> — 延迟折线卡片与离线节点模糊展示</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-node-detail.png" alt="移动端节点详情与网络延迟图" /><br />
+      <sub><b>移动端详情页（网络延迟）</b> — 窄屏时段切换、削峰与回程徽标图例</sub>
+    </td>
+  </tr>
+</table>
 
-## 安装到 CF-Server-Monitor
+## 首页与节点详情
 
-### 方式一：后台自定义主题 URL（同源部署）
+| 区域 | 使用方式 |
+| --- | --- |
+| 总览 | 查看在线数、离线与流量预警、实时上下行和月均支出。点击地区可筛选节点，手机上可横向滑动地区栏。 |
+| 节点 | 支持卡片和列表、分组、搜索和排序。可用排序项随当前节点和站点显示设置变化。节点名称可复制链接或在新标签页打开。 |
+| 离线卡片 | 资源、网速、累计流量、解锁标签、线路和费用一同模糊。名称、离线时长与最后上报时间保持清晰，尚未上报的节点单独提示。 |
+| 网络延迟 | 可选 20 格色块、曲线或数值，支持单列、双列及探针排序。没有探针时可选自动、紧凑、补位或占位，补位会绘制该节点的实时网速。 |
+| 资源详情 | 上行绘在零线上方，下行绘在下方。可查看均值、峰值和上报中断，窄屏下节点名称与速率可换行。 |
 
-1. 在 CF-Server-Monitor 管理后台 `/admin#/admin` → **外观 → 自定义主题 URL** 填入：
-   ```text
-   https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/dist
-   ```
-   > Worker 会把分支 URL 缓存 1 小时。如需立即生效，可改用每次构建生成的 `dist` 分支 commit SHA URL（`https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/<commit SHA>`）。
-2. 如你 Fork 本仓库二次开发，推送到 `main` / `master` 后会自动触发 `.github/workflows/build.yml` 构建并追加提交到 `dist` 分支（需在仓库 **Settings → Actions → General → Workflow permissions** 开启 **Read and write permissions**）。
+### 实时数据与历史窗口
 
-### 方式二：GitHub Pages 纯静态跨域部署
+首页通过节点快照和 WebSocket 更新，**不会请求 `/api/history/all`**。网速图从本次打开页面后的有效样本开始，满 10 分钟后按最近 10 分钟滚动。未上报的方向显示为缺失，实测的 `0` 会保留。进入单节点详情期间，首页不会把该节点的网速当作全站总量。
 
-1. 在 GitHub 仓库 **Settings → Pages** 中将托管分支设为 **`dist`**。
-2. 在仓库 **Settings → Secrets and variables → Actions** 中配置 Secrets：
-   - `API_BASE`：你的 Worker origin（多站点逗号分隔，不含尾部 `/`）
-   - `TITLE` / `BACKGROUND_IMAGE` / `CSP_API` / `CSP_STATIC`（选填）
-3. 在每个源站 Cloudflare Worker 的环境变量中添加 `CORS_ALLOWED_ORIGINS`（纯 origin、逗号分隔）。
+- **首页延迟**　后台开启「首页显示节点详情」时，首屏可使用快照附带的延迟窗口。关闭时使用当前页面收到的实时样本，刷新后重新累积。
+- **详情图表**　打开节点、切换时段或手动重试时读取历史。10 分钟、30 分钟、1 小时视图用 WebSocket 接续更新，6 小时及以上视图显示后端聚合数据。
+- **连接状态**　页面进入后台时暂停实时连接，返回后刷新快照并重连。节点停止上报约 5 分钟后判定离线。若页面提示连接断开，可点「立即重连」。达到站点会话上限后可点「恢复实时推送」。
+
+### 主题设置与费用
+
+右上角按钮可切换浅色、深色或跟随系统，也可快速切换场景。打开 **主题设置** 可进一步切换锦鲤池塘、幽灵鬼域或关闭场景，调整点阵地球仪、分组、搜索与排序、延迟样式与探针顺序，以及总览中的 CPU、内存或带宽峰值。支持简体中文、繁體中文和 English。访客偏好保存在当前浏览器，管理员可「保存为全站默认设置」，访客可用「重置本地」恢复站点默认值。
+
+主题沿用后台设置的站点 Logo、浏览器图标、默认配色与语言，支持公开访问、登录访问及 Turnstile 验证。按住 Ctrl / ⌘ / Shift 点击节点，或用鼠标中键打开，可在新标签页查看详情。
+
+- **月均支出**按计费周期折算，可选择 CNY 或 USD 为主要货币。免费和一次性付费节点不计入月均支出。启用实时汇率后会尝试 open.er-api.com 和 Frankfurter，获取失败时可使用缓存或内置参考汇率。
+- **剩余价值**按当前价格、计费周期和剩余天数估算。访客需要站点同时公开价格和到期时间。多站点模式按节点所属站点判断管理员身份。流量重置日期按 UTC 标注。
+
+### 可选的回程线路与解锁检测
+
+[Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) 分支提供以下扩展数据。后端未提供时，主题会自动隐藏对应区域。
+
+- **三网回程**　由 `route-check.sh` 上报，显示电信、联通、移动的回程线路，如 CN2 GIA、9929、CMIN2。支持单独设置节点的探针名称，未设置时沿用站点的默认探针名称。
+- **流媒体 / AI 解锁**　由 `unlock-check.sh` 上报。卡片显示 NF、D+、YT、GPT、Claude、Gemini、TikTok 等服务的较佳结果，详情按 IPv4 和 IPv6 分列。绿色表示已解锁，黄色表示部分可用，灰色划线表示不可用，虚线框表示检测失败。超过 7 天会提示可能过时。匿名访问需在后台开启「公开显示解锁结果」。
 
 ## 常见问题
 
-- **已在后台填写价格，首页却不显示价格 / 到期时间 / 流量？**
-  先检查后台 **设置 → 显示选项** 中的「显示价格」「显示到期时间」「显示流量配额」是否开启，主题与后台自带前端都遵循这些开关。再检查主题设置面板的「显示节点价格与剩余」。价格留空的节点不显示价格；价格填 `-1` 或 `0` 时显示「免费」。
-- **后台改完设置，首页没有马上变化？**
-  后端会缓存服务器列表约 2 分钟，稍后刷新即可。
-- **主题更新后看到的仍是旧版本？**
-  后台填写的分支 URL 会被 Worker 缓存 1 小时，改用 commit SHA URL 可立即生效。
-- **首页延迟曲线刷新后从头开始？**
-  后台未开启「首页显示节点详情」时，首页延迟只在当前页面内存中实时累积；开启后首屏直接显示近 2 小时数据。
-- **详情页 6 小时以上的图表不会自动更新？**
-  后端在 1 小时以上的范围按时段聚合保存数据，因此这些范围只在打开页面或切换范围时读取；10 分钟到 1 小时的范围会随实时推送自动更新。
+**更新后仍是旧版，或短暂出现空白页、脚本 404？**
 
-## 本地开发与验证
+先确认 [构建工作流](https://github.com/Sa3ura/cfsm-theme-glyphscape/actions/workflows/build.yml) 已成功发布到 `dist`。切换主题地址后，不同 Worker 实例可能短暂使用不同的配置。可先等 2～3 分钟再强制刷新。若仍有问题，检查浏览器「网络」中失败的 `/assets/` 文件名是否存在于目标构建，记录请求时间、状态码和 `CF-Ray`。必要时切回上一份可用的 `dist` 提交。
+
+**为什么价格、到期时间或流量不显示？**
+
+先检查管理后台「显示选项」里的价格、到期时间和流量配额开关，再检查主题设置里的「显示节点价格与剩余」和「显示总览月均支出」。价格留空时隐藏，`-1` 或 `0` 表示免费。
+
+## 自行构建与部署
+
+### GitHub Pages 与多站点
+
+1. Fork 本仓库，在仓库 **Settings → Secrets and variables → Actions** 中设置 `API_BASE`，例如 `https://monitor.example.com,https://monitor2.example.com`。填写各 Worker 的源地址，不带路径和末尾斜杠。可选项有 `TITLE`、`BACKGROUND_IMAGE`、`CSP_API` 和 `CSP_STATIC`。
+2. 在每个 Worker 的 `CORS_ALLOWED_ORIGINS` 中加入静态站点的源地址。例如站点位于 `https://example.github.io/monitor/`，应填写 `https://example.github.io`。
+3. 确保 Actions 有仓库内容写入权限。推送到 `main` / `master` 或手动运行 [构建工作流](.github/workflows/build.yml)。生成 `dist` 分支后，在 **Settings → Pages** 中选择该分支的根目录。
+
+### 本地开发与验证
+
+建议使用 Node.js 22，与 CI 一致。设置 `VITE_DEV_PROXY_TARGET` 指向测试 Worker，默认值为 `https://localhost:8787`。开发服务器会代理 `/api`（含 WebSocket）、`/flags` 和 `/os-icons`。
 
 ```bash
-npm install
-npm run dev          # 本地开发（/api、/flags、/os-icons 代理至 VITE_DEV_PROXY_TARGET）
-npm run typecheck    # TypeScript 类型检查
-npm test             # 单元测试与合规校验
-npm run build        # 生产构建（dist/ 仅含 index.html 与 assets/）
+npm ci
+npm run dev
+```
+
+开发完成后，在项目根目录运行以下命令。
+
+```bash
+npm run typecheck
+npm test
+npm run build
 npm run validate:dist
 ```
 
-> Node 25 及以上版本内置的 `localStorage` 会干扰测试，请以 `NODE_OPTIONS=--no-experimental-webstorage npm test` 运行（CI 使用 Node 22，不受影响）。
+跨域静态部署时，用 `npm run build:github-page` 替代 `npm run build`。产物只包含 `index.html` 和 `assets/`。若 Node.js 25 及以上版本的内置 `localStorage` 影响测试，可在运行测试前将 `NODE_OPTIONS` 设为 `--no-experimental-webstorage`。
 
 ## 开源致谢
 
@@ -111,3 +143,5 @@ npm run validate:dist
 - 原主题设计与地球仪：[Ethan2258/monitor-theme-Glyphscape](https://github.com/Ethan2258/monitor-theme-Glyphscape)（MIT License）
 - 锦鲤池塘引擎：[stqfdyr/ascii-pond](https://github.com/stqfdyr/ascii-pond)（MIT License）
 - 幽灵鬼域引擎：[Ethan2258/ascii-ghost](https://github.com/Ethan2258/ascii-ghost)（MIT License）
+
+[MIT 许可证](LICENSE) · [第三方组件声明](THIRD_PARTY_NOTICES.md)

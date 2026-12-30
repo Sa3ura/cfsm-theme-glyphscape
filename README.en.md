@@ -4,106 +4,138 @@
 
 ![Glyphscape cover](docs/screenshots/cover.jpg)
 
-A port of the Glyphscape status-page theme to **[CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor/)**. It keeps the header's switchable **koi pond** and **ghost realm** ASCII scenes, the dot-matrix globe, homepage latency in several styles (blocks, chart, values), cost in two currencies and history charts on the detail page, and is rebuilt around CF-Server-Monitor's public API and D1 quota rules.
+Glyphscape is a status page theme for [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor). The globe and node cards show availability, live transfer rates, latency and costs. Open a node to explore resource history, or select its latency panel to jump straight to the network chart.
+
+## Quick start
+
+In the CF-Server-Monitor admin panel, open **Appearance → Custom theme URL**, paste the following URL and save. Your existing Worker serves the theme without a local build.
+
+```text
+https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/dist
+```
+
+- **Follow updates** with the `dist` branch URL above. Branch content can stay cached for about an hour.
+- **Pin a build or roll back** by choosing a build from the [dist commit history](https://github.com/Sa3ura/cfsm-theme-glyphscape/commits/dist/). Replace the final `dist` in the URL with the full 40-character commit SHA. Choose a commit from the build branch. The `main` branch contains source code.
+
+Open the homepage and check that nodes appear and transfer rates change as reports arrive. If you see an older version or a script returns 404, see Troubleshooting below.
 
 ## Screenshots
+
+### Desktop
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home-pond-light-overview.png" alt="Koi pond, light overview" /><br />
-      <sub><b>Koi pond (light)</b>: header overview, dot-matrix globe and node grid</sub>
+      <img src="docs/screenshots/home-pond-light-overview.png" alt="Koi pond, light overview and node cards" /><br />
+      <sub><b>Koi pond (light)</b>: live speed curve, dot-matrix globe and node cards with return routes, unlock badges, latency blocks and live-traffic fill</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home-wraith-dark.png" alt="Ghost realm, dark homepage latency charts" /><br />
-      <sub><b>Ghost realm (dark)</b>: ghost backdrop and homepage latency charts</sub>
+      <img src="docs/screenshots/home-wraith-dark.png" alt="Ghost realm, dark homepage and latency charts" /><br />
+      <sub><b>Ghost realm (dark)</b>: ghost backdrop, dark globe and homepage latency charts</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/settings-panel.png" alt="Display settings panel" /><br />
-      <sub><b>Display settings</b>: visitors adjust their own view, admins save site-wide defaults</sub>
+      <sub><b>Display settings</b>: language, probe ordering, no-latency modes and admin site-wide defaults</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/node-detail.png" alt="Node detail and latency charts" /><br />
-      <sub><b>Node detail</b>: per-probe latency lines, spike trimming and zoomable time windows</sub>
+      <img src="docs/screenshots/node-detail.png" alt="Node detail and resource charts" /><br />
+      <sub><b>Node detail (Resources)</b>: uptime strip, CPU/memory and mirrored upload/download rate chart</sub>
     </td>
   </tr>
 </table>
 
-## Features
+### Mobile
 
-- **Two ASCII scenes and smooth theme switching**: koi pond (warm paper / warm ink), ghost realm (overcast / long night) or off. Admins can set the site-wide default scene from the settings menu. Switching scene or light/dark mode uses a View Transition fade and a ripple across the characters.
-- **Homepage latency in several styles, with no extra history polling**:
-  - **Blocks** (a 20-slot latency bar), **Chart** (a mini SVG line per route) or **Values**, laid out in **1 col** or **2 col** (a 2×2 grid).
-  - With "Show Node Details on Home" on in the admin panel, the first paint shows the last 2 hours. With it off, the lines build up in memory from WebSocket `batchUpdate` pushes. The homepage never polls `/api/history/all`.
-- **Three-network return route badges**:
-  - Badges beside the latency rows show the China Telecom / Unicom / Mobile routes (CN2 GIA, 9929, CMIN2 and so on), coloured by class (premium / optimized / standard).
-  - The route fields come from the [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) fork (return routes from `route-check.sh` on the node). Without them no badges are shown and everything else works as usual.
-- **Streaming / AI unlock**:
-  - Cards show a row of short tags (NF, D+, YT, GPT, Claude, Gemini, TikTok) for each service: green unlocked, amber partly (Netflix originals only, ChatGPT web only, Disney+ coming soon), grey struck through unavailable, dashed failed to check. The better of IPv4 and IPv6 is shown; hovering gives both results, the region and when it was checked.
-  - The node page lists every result by service and IPv4 / IPv6. Results older than 7 days fade and are marked as possibly out of date.
-  - The results come from `unlock-check.sh` on nodes of the [Sa3ura/CF-Server-Monitor](https://github.com/Sa3ura/CF-Server-Monitor) fork; anonymous visitors see them only once the admin turns on "Show unlock results publicly". Without the field nothing is shown.
-- **Cards without latency probes**: **Auto** (default: Fill when some node shows latency, otherwise Tight), **Tight** (the card closes up), **Fill** (draws the node's own live upload/download chart instead) or **Ghost** (an empty skeleton in the current style).
-- **Offline cards**: an offline node's figures are blurred into a skeleton, with "Offline N min" and the time it was last seen on top. Nodes not yet connected are marked separately.
-- **Card and table views**. The header can show the node with the highest **CPU, memory or bandwidth**. A Ctrl / ⌘ / Shift click, a middle click, or Ctrl / ⌘ / Shift + Enter on the keyboard opens a node in a new tab (from its latency rows, straight on the Latency tab). The node name is a real link, so the browser menu can copy its address.
-- **Live connection status and offline detection**:
-  - When the live connection has been down for 5 seconds, a notice at the foot of the page says "Live connection lost; figures may be out of date", with a Reconnect button. When the site's session time limit pauses live updates, Resume live picks them up again.
-  - A quiet connection is sent a heartbeat, and one that stops answering is dropped and reconnected. After a gap of 10 seconds or more, the node data is reloaded on reconnecting, so changes made while disconnected are not missed.
-  - A node that stops reporting for over 5 minutes is shown offline without waiting for another push. With several sites, one site's connection being down does not hold back the others.
-  - If the node list fails to load at first, the page says why and offers a Retry button.
-- **Live detail charts**: the 10 min, 30 min and 1 h ranges keep moving with the WebSocket pushes, without extra requests to the backend. Ranges of 6 hours and more are the backend's per-period aggregates and are read only when the page opens or the range changes. Uptime breaks where the chart lines break, so a node that reports at irregular intervals is not counted as down.
-- **Three UI languages**: Simplified Chinese, Traditional Chinese and English. The language follows, in order, the one the visitor picked in the admin panel (the two stay in sync), the site's default language and the browser. The admin panel's Japanese, Indonesian, French and Spanish show in English for now.
-- **Follows the admin settings**: the site logo and favicon uploaded in the admin panel, the default color scheme and language, and the price, expiration and traffic quota switches under "Display Options". Supports the 1-second throttled WebSocket stream, pausing on `visibilitychange`, and all four access combinations (`is_public × turnstile_enabled`).
-- **Cost in two currencies and an interactive dot-matrix globe**:
-  - Nodes are grouped by country or region, with online and offline states highlighted.
-  - Monthly spend and remaining value are converted to `CNY` and `USD`. Every currency symbol the admin panel offers (`$`, `¥`, `€`, `A$`, `¥JPY`, `₩`…) and every billing cycle from monthly to five years is recognised.
-  - Rates update daily, first from the sources the hub's CSP allows by default (open.er-api.com, Frankfurter), at most once an hour; when every source fails, built-in rates are used.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-pond-light.png" alt="Mobile light overview and scrollable region bar" /><br />
+      <sub><b>Mobile overview (light)</b>: compact hero, live curve and swipeable region bar</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-wraith-dark.png" alt="Mobile dark cards and blurred offline card" /><br />
+      <sub><b>Mobile cards &amp; offline state (dark)</b>: latency chart card and blurred offline overlay</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-node-detail.png" alt="Mobile node detail and latency chart" /><br />
+      <sub><b>Mobile node detail (Latency)</b>: narrow-screen range picker, spike trimming and route legend</sub>
+    </td>
+  </tr>
+</table>
 
-## Install on CF-Server-Monitor
+## Homepage and node details
 
-### Option 1: custom theme URL in the admin panel (same origin)
+| Area | What you can do |
+| --- | --- |
+| Overview | Check online counts, offline and traffic alerts, live rates and monthly spend. Select a region to filter nodes. Swipe the region row on phones to see more. |
+| Nodes | Switch between cards and a list, search, group and sort. Available sorts reflect the visible nodes and site settings. Copy a node link or open it in a new tab. |
+| Offline cards | Metrics, transfer totals, service badges, routes and fees are blurred. The node name, downtime and last report stay readable. Nodes awaiting a first report have a separate message. |
+| Latency | Choose 20-slot blocks, charts or values, arrange probes in one or two columns and reorder them. For nodes without probes, choose Auto, Tight, Fill or Ghost. Fill shows the node’s live traffic chart. |
+| Resources | Upload appears above the zero line and download below. Charts show averages, peaks and gaps in reporting. Long names and rates wrap on narrow screens. |
 
-1. In the CF-Server-Monitor admin panel, `/admin#/admin` → **Appearance → Custom Theme URL**, enter:
-   ```text
-   https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/dist
-   ```
-   > The Worker caches a branch URL for 1 hour. To pick up a new build at once, use the `dist` commit SHA URL each build creates (`https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/<commit SHA>`).
-2. If you fork this repository, pushing to `main` or `master` runs `.github/workflows/build.yml`, which builds and commits to the `dist` branch. Enable **Read and write permissions** under **Settings → Actions → General → Workflow permissions** first.
+### Live data and history
 
-### Option 2: static hosting on GitHub Pages (cross-origin)
+The homepage uses snapshots and WebSocket updates. **It never requests `/api/history/all`.** The speed chart grows from the first valid reading in the current page session, then rolls over the latest 10 minutes. Missing readings leave gaps, while measured zeros remain visible. A single node’s detail feed never substitutes for the whole fleet.
 
-1. Under **Settings → Pages**, set the source branch to **`dist`**.
-2. Under **Settings → Secrets and variables → Actions**, add these secrets:
-   - `API_BASE`: your Worker origin (several sites comma-separated, no trailing `/`)
-   - `TITLE` / `BACKGROUND_IMAGE` / `CSP_API` / `CSP_STATIC` (optional)
-3. On each source site's Cloudflare Worker, add the environment variable `CORS_ALLOWED_ORIGINS` (bare origins, comma-separated).
+- **Homepage latency** uses the snapshot window when “Show Node Details on Home” is enabled. Otherwise, samples accumulate in memory from the live feed and start over on reload.
+- **Detail charts** fetch history when you open a node, change the range or retry. WebSocket samples extend the 10-minute, 30-minute and 1-hour views. Ranges of 6 hours or more show server-side aggregates.
+- **Connectivity** pauses when the tab is hidden. Returning refreshes the snapshot and reconnects. Nodes normally go offline after five minutes without reports. Use **Reconnect** after a disconnect or **Resume live** after the site’s session limit.
 
-## FAQ
+### Preferences and costs
 
-- **I set a price in the admin panel, but the homepage shows no price, expiration or traffic.**
-  Check that "Show Price", "Show Expiration" and "Show Traffic Quota" are on under **Settings → Display Options** in the admin panel; this theme and the hub's own frontend both follow them. Then check "Show prices and remaining" in the theme's settings panel. A node with no price shows none; a price of `-1` or `0` shows as "Free".
-- **I changed a setting in the admin panel, but the homepage did not change.**
-  The hub caches the server list for about 2 minutes. Reload a little later.
-- **I still see the old theme after an update.**
-  The Worker caches a branch URL for 1 hour. A commit SHA URL takes effect at once.
-- **The homepage latency lines start over after a reload.**
-  With "Show Node Details on Home" off in the admin panel, homepage latency builds up only in the open page's memory. Turn it on to show the last 2 hours on first paint.
-- **The detail charts at 6 hours and more do not update by themselves.**
-  Past an hour the backend stores per-period aggregates, so those ranges are read only when the page opens or the range changes. The 10 min to 1 h ranges update with the live pushes.
+Use the top-right buttons to switch between Light, Dark or System color modes and quickly toggle scenes. Open **Theme settings** to choose the koi pond, ghost realm or no scene, and adjust the globe, groups, search, sorting, latency style and probe order, and the CPU, memory or bandwidth highlight. The interface supports English, Simplified Chinese and Traditional Chinese. Visitor preferences stay in the current browser. Admins can choose **Save as site defaults**. Visitors can choose **Reset local** to restore those defaults.
 
-## Local development
+The theme uses the site logo, favicon, default colors and language from the admin panel. It supports public and sign-in access with optional Turnstile verification. Ctrl-click, ⌘-click, Shift-click or middle-click a node to open its details in a new tab.
+
+- **Monthly spend** converts recurring charges to monthly amounts in CNY or USD. Free plans and one-off purchases are excluded. Live exchange rates come from open.er-api.com and Frankfurter, with cached or built-in rates as a fallback.
+- **Remaining value** uses the current price, billing cycle and days left. Visitors need both prices and expiry dates to be public. Admin access is evaluated per site in multi-site views. Traffic reset dates use UTC.
+
+### Optional return routes and service availability
+
+The [Sa3ura/CF-Server-Monitor fork](https://github.com/Sa3ura/CF-Server-Monitor) supplies these fields. The theme hides the corresponding sections when data is absent.
+
+- **Return routes** reported by `route-check.sh` show carrier labels such as CN2 GIA, 9929 and CMIN2 for China Telecom, China Unicom and China Mobile. Per-node probe names fall back to site defaults.
+- **Streaming and AI access** comes from `unlock-check.sh`. Cards show the better IPv4 or IPv6 result for services such as NF, D+, YT, GPT, Claude, Gemini and TikTok. Details list each protocol separately. Green means available, yellow means limited, gray strikethrough means unavailable and a dashed border means the check failed. Results older than seven days are flagged. Enable public display of unlock results for anonymous visitors.
+
+## Troubleshooting
+
+**Still seeing the old theme, a blank page or a script 404 after an update?**
+
+Check that the [build workflow](https://github.com/Sa3ura/cfsm-theme-glyphscape/actions/workflows/build.yml) published to `dist`. Worker instances may briefly use different settings after a URL change. Wait two to three minutes and hard-refresh. If the issue persists, check the failed `/assets/` filename in the browser’s Network panel against the selected build. Record the request time, HTTP status and `CF-Ray`. You can pin the previous working `dist` commit if needed.
+
+**Why are prices, expiry dates or traffic missing?**
+
+Check the admin panel’s display options for prices, expiry dates and traffic quotas, then **Show prices and remaining** and **Show monthly spend** in Theme settings. Blank prices are hidden. Both `-1` and `0` mean free.
+
+## Build and deploy your own copy
+
+### GitHub Pages and multiple sites
+
+1. Fork this repository. Under **Settings → Secrets and variables → Actions**, set `API_BASE` to one or more comma-separated Worker origins, for example `https://monitor.example.com,https://monitor2.example.com`. Omit paths and trailing slashes. Optional secrets are `TITLE`, `BACKGROUND_IMAGE`, `CSP_API` and `CSP_STATIC`.
+2. Add the static site’s origin to `CORS_ALLOWED_ORIGINS` on every Worker. For a site at `https://example.github.io/monitor/`, use `https://example.github.io`.
+3. Allow Actions to write repository contents. Push to `main` or `master`, or run the [build workflow](.github/workflows/build.yml) manually. Once `dist` exists, select its root directory under **Settings → Pages**.
+
+### Local development
+
+Use Node.js 22 to match CI. Set `VITE_DEV_PROXY_TARGET` to a test Worker. It defaults to `https://localhost:8787`. The dev server proxies `/api` (including WebSocket), `/flags` and `/os-icons`.
 
 ```bash
-npm install
-npm run dev          # dev server; /api, /flags and /os-icons proxy to VITE_DEV_PROXY_TARGET
-npm run typecheck    # TypeScript type check
-npm test             # unit and compliance tests
-npm run build        # production build (dist/ holds only index.html and assets/)
+npm ci
+npm run dev
+```
+
+Run these checks from the repository root before publishing.
+
+```bash
+npm run typecheck
+npm test
+npm run build
 npm run validate:dist
 ```
 
-> On Node 25 and later, the built-in `localStorage` breaks the tests. Run them with `NODE_OPTIONS=--no-experimental-webstorage npm test` (CI uses Node 22 and is unaffected).
+For a cross-origin static build, replace `npm run build` with `npm run build:github-page`. Output consists of `index.html` and `assets/`. If Node.js 25 or later shadows the test environment’s `localStorage`, set `NODE_OPTIONS` to `--no-experimental-webstorage` before testing.
 
 ## Credits
 
@@ -111,3 +143,5 @@ npm run validate:dist
 - Original theme design and globe: [Ethan2258/monitor-theme-Glyphscape](https://github.com/Ethan2258/monitor-theme-Glyphscape) (MIT License)
 - Koi pond engine: [stqfdyr/ascii-pond](https://github.com/stqfdyr/ascii-pond) (MIT License)
 - Ghost realm engine: [Ethan2258/ascii-ghost](https://github.com/Ethan2258/ascii-ghost) (MIT License)
+
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
