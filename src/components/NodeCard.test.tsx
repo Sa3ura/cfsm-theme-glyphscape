@@ -75,16 +75,45 @@ describe("NodeCard ledger", () => {
     done()
   })
 
-  it("keeps capacity figures and the last report while suppressing stale live readings", () => {
+  it("veils the offline ledger including billing while keeping the report and identity clear", () => {
     const { host, draw, done } = mount()
-    draw(raw({ is_online: false, last_updated: Date.now() - 3_600_000, ping_ct: 52, route_ct: "CN2 GIA" }))
-    const rows = Array.from(host.querySelectorAll(".ledger-row"))
+    draw(raw({
+      is_online: false, last_updated: Date.now() - 3_600_000, ping_ct: 52, route_ct: "CN2 GIA",
+      unlock_meta: JSON.stringify({ at: Date.now(), v4: { netflix: { s: "yes", r: "JP" } } }),
+      price: "10", billing_cycle: "monthly", currency: "CNY",
+    }))
+    const metrics = host.querySelector("[inert]")!
+    const rows = [...metrics.querySelectorAll(".ledger-row")]
     expect(rows[0].textContent).toBe("CPU—2 核")
     expect(rows[1].textContent).toBe("内存—2 GB")
     expect(rows[2].textContent).toBe("硬盘—20 GB")
-    expect(host.querySelector(".ledger")?.textContent).toContain("最后上报")
-    expect(host.querySelector(".ledger")?.textContent).toContain("CN2 GIA")
+    const report = metrics.nextElementSibling
+    expect(report?.textContent).toContain("离线 1 小时 0 分")
+    expect(report?.textContent).toContain("最后上报")
+    expect(metrics.querySelector('[data-tip*="CN2 GIA"]')).not.toBeNull()
+    expect(metrics.querySelector('[data-tip*="Netflix"]')).not.toBeNull()
+    expect(metrics.querySelector(".ledger-price")?.textContent).toContain("费用")
+    for (const selector of ["h3 a", 'img[data-tip*="Debian"]']) {
+      const item = host.querySelector(selector)
+      expect(item, selector).not.toBeNull()
+      expect(item?.closest("[inert]"), selector).toBeNull()
+    }
+    expect(host.querySelector('[aria-label*="延迟"]')).toBeNull()
     expect(host.querySelector(".ledger")?.textContent).not.toContain("52")
+
+    draw(raw({ ping_ct: 52, unlock_meta: JSON.stringify({ at: Date.now(), v4: { netflix: { s: "yes", r: "JP" } } }) }))
+    expect(host.querySelector('[data-tip*="Netflix"]')).not.toBeNull()
+    expect(host.querySelector("[inert]")).toBeNull()
+    expect(host.textContent).not.toContain("最后上报")
+    done()
+  })
+
+  it("keeps the waiting message clear before the first report", () => {
+    const { host, draw, done } = mount()
+    draw(raw({ is_online: false, last_updated: 0, cpu_cores: 0, ram_total: 0, disk_total: 0, os: "" }))
+    expect(host.textContent).toContain("未接入")
+    expect(host.textContent).toContain("还没有接入")
+    expect(host.querySelector("[inert]")).toBeNull()
     done()
   })
 

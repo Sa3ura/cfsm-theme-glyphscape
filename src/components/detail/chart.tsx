@@ -82,20 +82,7 @@ export function timeAxis(from: number, to: number, hours: number, width: number)
   // keep, and a week on a seven-day one -- two labels and one.
   const least = span > 7 * DAY ? 5 : 4
   const count = Math.max(least, Math.min(8, Math.floor(width / 72)))
-  // On round times, not at 05:14 and 10:22. Any that still collide are dropped
-  // where the chart draws them (Plot.tsx).
-  let ticks = span > 7 * DAY && span <= 120 * DAY ? dayTicks(from, to, count) : timeTicks(from, to, count)
-  const format = tickClock(ticks, hours)
-  // A label is centred on its tick, so one near the end would overhang the
-  // margin and be cut off; it is dropped instead. About 3.3 px a character at 11 px.
-  const px = width / Math.max(1, span)
-  // Likewise one near the start, whose left half would run under the value
-  // axis's lowest label: at 1024 px a 11:30 a few pixels into the plot sat on
-  // the "0 %" beside it.
-  ticks = ticks.filter((t) => {
-    const half = format(t).length * 3.3
-    return (to - t) * px + CHART_MARGIN.right >= half && (t - from) * px >= half
-  })
+  const ticks = span > 7 * DAY && span <= 120 * DAY ? dayTicks(from, to, count) : timeTicks(from, to, count)
   return { domain: [from, to], ticks, format: tickClock(ticks, hours) }
 }
 
@@ -218,7 +205,7 @@ export function Swatch({ color, dash }: { color: string; dash?: string }) {
  * The row is also where `readout`, the hovered or touched minute's line
  * (`ReadoutLine`), is drawn, over the title, while the pointer is on the plot.
  */
-export function Panel({ title, keys, readout, children }: { title: string; keys?: Key[]; readout?: ReactNode; children: ReactNode }) {
+export function Panel({ title, keys, readout, children }: { title: ReactNode; keys?: Key[]; readout?: ReactNode; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <div className="relative mb-2 flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1">

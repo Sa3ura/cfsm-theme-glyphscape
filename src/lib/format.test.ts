@@ -1,8 +1,26 @@
-import { test } from "vitest"
+import { expect, test } from "vitest"
 import {
-  axisBytes, axisTop, bytes, cpuName, cycle, daysUntil, despike, money, osName, pair, pct, percent, quarters,
-  RATE_FLOOR, rateAxis, seenAt, sinceSeen, tickClock, timeTicks, uptime, windows, withGaps,
+  axisBytes, axisTop, bytes, cpuName, cycle, daysUntil, despike, mirrored, money, osName, pair, pct, percent, quarters,
+  rateAxis, seenAt, sinceSeen, snugRateAxis, tickClock, timeTicks, uptime, windows, withGaps,
 } from "./format.ts"
+
+test("mirrors network rates around zero and keeps idle traffic visible on burst-heavy axes", () => {
+  for (const peak of [5_300, 8_000_000, 70_000_000, 2_000_000_000]) {
+    const base = snugRateAxis(209, peak)
+    const { domain, ticks, up, down, rate } = mirrored(base)
+    expect(domain[0]).toBe(-domain[1])
+    expect(up(0)).toBe(0)
+    expect(down(0)).toBe(0)
+    expect(up(peak)).toBeLessThanOrEqual(domain[1])
+    expect(down(peak)).toBe(-up(peak))
+    expect(up(209) / domain[1] * 63).toBeGreaterThan(3)
+    expect(ticks.length).toBeLessThanOrEqual(7)
+    expect(ticks.map(rate)).toEqual(ticks.map(rate).reverse())
+    expect(ticks.map(rate)).toContain(0)
+    expect(rate(up(209))).toBe(209)
+  }
+  expect(snugRateAxis(1000, 70_000_000)).toEqual(snugRateAxis(1030, 70_000_000))
+})
 
 test("formatting and axis calculation helpers", () => {
 let failed = 0
@@ -62,22 +80,20 @@ eq(
 eq(gapped([0]), [0], "单点")
 eq(gapped([]), [], "空")
 
-// rateAxis: from the rung at or below the slowest rate to the rung at or above
+// rateAxis: from a step below the slowest rate to the rung at or above
 // the highest peak, every label round, at most six of them.
 const axis = (low: number, high: number) => {
   const { domain, ticks } = rateAxis(low, high)
   return [domain.map(axisBytes), ticks.map(axisBytes)]
 }
-eq(axis(209, 70 * 1024 ** 2), [["1 KB", "100 MB"], ["1 KB", "10 KB", "100 KB", "1 MB", "10 MB", "100 MB"]],
-   "空闲 209 B/s 落在标了的底上，突发 70 MB/s")
-eq(axis(744, 229 * 1024 ** 2), [["1 KB", "1 GB"], ["1 KB", "100 KB", "10 MB", "1 GB"]], "七档隔一档标")
-eq(axis(300, 1.5 * 1024 ** 3), [["1 KB", "10 GB"], ["10 KB", "1 MB", "100 MB", "10 GB"]], "八档从顶往下数")
-eq(axis(5 * 1024 ** 2, 80 * 1024 ** 2), [["1 MB", "100 MB"], ["1 MB", "10 MB", "100 MB"]], "底随最慢的速率上移")
-eq(axis(1100, 5100), [["1 KB", "10 KB"], ["1 KB", "10 KB"]], "不到一档时也有一档")
-eq(axis(1024, 1024), [["1 KB", "10 KB"], ["1 KB", "10 KB"]], "正好落在档上")
-eq(axis(0, 0), [["1 KB", "10 KB"], ["1 KB", "10 KB"]], "全是零")
-eq(axis(Infinity, 0), [["1 KB", "10 KB"], ["1 KB", "10 KB"]], "空窗口：最小值的初值是 Infinity")
-eq(RATE_FLOOR, 1024, "底是 1 KB/s")
+eq(axis(209, 70 * 1024 ** 2), [["100 B", "100 MB"], ["100 B", "10 KB", "1 MB", "100 MB"]], "空闲 209 B/s，突发 70 MB/s")
+eq(axis(744, 9 * 1024 ** 2), [["100 B", "10 MB"], ["100 B", "1 KB", "10 KB", "100 KB", "1 MB", "10 MB"]], "六档逐档标")
+eq(axis(300, 1.5 * 1024 ** 3), [["100 B", "10 GB"], ["100 B", "10 KB", "1 MB", "100 MB", "10 GB"]], "九档从顶往下数")
+eq(axis(5 * 1024 ** 2, 80 * 1024 ** 2), [["100 KB", "100 MB"], ["100 KB", "1 MB", "10 MB", "100 MB"]], "底随最慢的速率上移")
+eq(axis(1100, 5100), [["100 B", "10 KB"], ["100 B", "1 KB", "10 KB"]], "过了 1 KB/s 仍是同一条轴")
+eq(axis(1024, 1024), [["100 B", "10 KB"], ["100 B", "1 KB", "10 KB"]], "正好落在档上")
+eq(axis(0, 0), [["100 B", "10 KB"], ["100 B", "1 KB", "10 KB"]], "全是零")
+eq(axis(Infinity, 0), [["100 B", "10 KB"], ["100 B", "1 KB", "10 KB"]], "空窗口：最小值的初值是 Infinity")
 
 // timeTicks: round clock values, phased on local midnight rather than the epoch,
 // and never more than requested.

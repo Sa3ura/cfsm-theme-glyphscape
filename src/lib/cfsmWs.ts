@@ -3,7 +3,7 @@ import { isProbeHiddenValue } from './cfsmAdapter'
 import { getWsUrl, isSameOrigin } from './cfsmConfig'
 import { getJwtToken } from './cfsmHttp'
 
-const LIVE_WINDOW_LIMIT = 24
+export const LIVE_WINDOW_LIMIT = 24
 
 const WINDOW_PROBE_FIELDS: ReadonlyArray<{
   windowKey: keyof Omit<LatencyWindowPoint, 'ts'>
@@ -21,6 +21,91 @@ const WINDOW_PROBE_FIELDS: ReadonlyArray<{
 ]
 
 type ProbeValue = number | null | false | undefined
+
+function isDisabledReading(value: ProbeValue) {
+  return value !== undefined && isProbeHiddenValue(value)
+}
+
+// Keep just the probes actually reported while a REST window is in flight.
+// Values carried forward from the old window must not mask newer REST data.
+function reportedPoint(data: Partial<Server>, ts: number, field: 'pingField' | 'lossField') {
+  const point: LatencyWindowPoint = { ts }
+  for (const entry of WINDOW_PROBE_FIELDS) {
+    const value = data[entry[field]]
+    if (value !== undefined) point[entry.windowKey] = value as number | null | false
+  }
+  return point
+}
+
+export function replayProbePoints(
+  result: Server, raw: Server, current: Server, kind: 'ping' | 'loss', points: LatencyWindowPoint[],
+) {
+  const field = kind === 'ping' ? 'pingField' : 'lossField'
+  const base = result[kind]?.length ? result[kind] : current[kind] ?? []
+  const tail = normalizeTsMs(base.at(-1)?.ts)
+  const latest = reportedPoint(raw, tail, field)
+  const previous = current[kind]?.at(-1)
+  const previousTs = normalizeTsMs(previous?.ts)
+  let keepDisable = false
+  // An explicit scalar can enable a disabled probe. Historical rows alone
+  // cannot. Otherwise use the same tail for sparse REST with or without WS.
+  for (const entry of WINDOW_PROBE_FIELDS) {
+    const key = entry.windowKey
+    if (latest[key] !== undefined) continue
+    const ping = current[entry.pingField] as ProbeValue
+    const loss = current[entry.lossField] as ProbeValue
+    if ((ping !== undefined || loss !== undefined) && isProbeHiddenValue(ping) && isProbeHiddenValue(loss)) {
+      latest[key] = false
+      Object.assign(result, { [entry[field]]: false })
+      continue
+    }
+    // A stale detail window cannot undo a more recent window-only disable.
+    // Keep its timestamp in the window so a newer reading can still recover.
+    if (ping === undefined && loss === undefined && previousTs > 0 && previousTs >= tail &&
+        isDisabledReading(previous?.[key])) {
+      latest[key] = false
+      keepDisable = true
+      continue
+    }
+    const value = raw[kind]?.at(-1)?.[key]
+    if (value !== undefined) {
+      latest[key] = value
+      // A window-only disable belongs to this tail. Do not turn it into
+      // an explicit scalar that would block the next window's recovery.
+      if (isProbeHiddenValue(value)) delete result[entry[field]]
+      else Object.assign(result, { [entry[field]]: value })
+    } else {
+      const fallback = base.at(-1)?.[key]
+      latest[key] = fallback === undefined ? current[entry[field]] as ProbeValue : fallback
+    }
+  }
+  if (!points.length && !keepDisable) return
+  const rows = base.slice(-LIVE_WINDOW_LIMIT)
+  const writes: Partial<LatencyWindowPoint> = {}
+  for (const point of points) {
+    Object.assign(writes, point)
+    if (point.ts <= tail) {
+      // Match overlapping reports by timestamp, without replacing their peers.
+      const index = rows.findIndex(row => normalizeTsMs(row.ts) >= point.ts)
+      const row = rows[index]
+      if (row && normalizeTsMs(row.ts) === point.ts) rows[index] = { ...row, ...point, ts: row.ts }
+      else if (index > 0) rows.splice(index, 0, { ...rows[index - 1], ...point })
+    } else {
+      const last = rows.at(-1)
+      if (last && point.ts <= normalizeTsMs(last.ts)) rows[rows.length - 1] = { ...latest, ...writes, ts: last.ts }
+      else rows.push({ ...latest, ...writes, ts: point.ts })
+    }
+  }
+  const last = rows.at(-1)
+  if (keepDisable && previousTs > normalizeTsMs(last?.ts)) {
+    rows.push({ ...latest, ...writes, ts: previousTs })
+  } else if (last) rows[rows.length - 1] = { ...latest, ...writes, ts: last.ts }
+  for (const entry of WINDOW_PROBE_FIELDS) {
+    const value = writes[entry.windowKey]
+    if (value !== undefined) Object.assign(result, { [entry[field]]: value })
+  }
+  result[kind] = rows.slice(-LIVE_WINDOW_LIMIT)
+}
 
 export function normalizeTsMs(raw: unknown): number {
   const n = Number(raw || 0)
@@ -75,6 +160,7 @@ function appendMetricWindowPoint(
   }
 
   const nextPt: LatencyWindowPoint = { ts: tsMs }
+  const previous = base[base.length - 1]
   for (const entry of WINDOW_PROBE_FIELDS) {
     const sampleVal = sampleData[entry[fieldProp]] as ProbeValue
     if (sampleVal !== undefined) {
@@ -83,6 +169,9 @@ function appendMetricWindowPoint(
       const prevVal = existingServer[entry[fieldProp]] as ProbeValue
       if (!isProbeHiddenValue(prevVal)) {
         nextPt[entry.windowKey] = prevVal as number | null
+      } else if (prevVal === undefined && isDisabledReading(previous?.[entry.windowKey])) {
+        // A peer-only push must keep the window-only disable at the tail.
+        nextPt[entry.windowKey] = false
       }
     }
   }
@@ -123,6 +212,10 @@ export function preserveLiveLatencyWindow(prev: Server | undefined, fresh: Serve
   }
 }
 
+function ignoredMetadata(key: string, value: unknown) {
+  return (key.startsWith('route_') || key === 'unlock_meta') && value == null
+}
+
 /**
  * Incremental sample merge per theme-develop.md:
  * High-frequency WS samples only contain CPU/RAM/Swap/Network; report-level fields
@@ -134,7 +227,11 @@ export function preserveLiveLatencyWindow(prev: Server | undefined, fresh: Serve
  * minutes slow would otherwise read offline while it streams. The sample's own
  * time still places its latency point.
  */
-export function mergeServerMetrics(existing: Server, sampleData: Partial<Server> | undefined, receivedAt?: number): Server {
+export function mergeServerMetrics(
+  existing: Server, sampleData: Partial<Server> | undefined, receivedAt?: number,
+  // Record only accepted writes, including equal values and explicit clears.
+  written?: (key: keyof Server, children?: string[] | LatencyWindowPoint) => void,
+): Server {
   if (!sampleData || typeof sampleData !== 'object') return existing
   const next: Server = { ...existing }
   for (const [key, value] of Object.entries(sampleData)) {
@@ -142,30 +239,37 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
     // replaces the old one so removed overrides fall back to the site.
     if (key === 'ping_names' && receivedAt && sampleData.ping_names) {
       next.ping_names = { ...existing.ping_names, ...sampleData.ping_names }
+      written?.('ping_names', Object.keys(sampleData.ping_names))
       continue
     }
-    if ((key.startsWith('route_') || key === 'unlock_meta') && (value === undefined || value === null)) {
-      continue
-    }
+    if (ignoredMetadata(key, value)) continue
     // `/api/server` sends its own `sysConfig` holding only `long_history_points`:
     // laid over the site's from `/api/servers`, not in place of it, or the
     // show_price / show_expire / show_tf switches are lost.
     if (key === 'sysConfig') {
-      if (value && typeof value === 'object') next.sysConfig = { ...existing.sysConfig, ...(value as SysConfig) }
+      if (value && typeof value === 'object') {
+        next.sysConfig = { ...existing.sysConfig, ...(value as SysConfig) }
+        written?.('sysConfig', Object.keys(value))
+      }
       continue
     }
     if (key === 'latestReportUpdates') continue
     if (value !== undefined) {
       ;(next as unknown as Record<string, unknown>)[key] = value
+      written?.(key as keyof Server)
     }
   }
   // A report-level sample (the last of each report, or `/api/server`) carries
   // `disk_used`, and `disk` only while some disk I/O figure is non-zero: one
   // without it means the I/O has stopped, not that it is unchanged.
-  if ('disk_used' in sampleData && !('disk' in sampleData)) delete next.disk
+  if ('disk_used' in sampleData && !('disk' in sampleData)) {
+    delete next.disk
+    written?.('disk')
+  }
   const ts = normalizeTsMs(sampleData.timestamp || sampleData.last_updated) || Date.now()
   if (receivedAt) {
     next.last_updated = receivedAt
+    written?.('last_updated')
   } else if (next.last_updated) {
     next.last_updated = normalizeTsMs(next.last_updated)
   } else if (sampleData.timestamp) {
@@ -176,6 +280,12 @@ export function mergeServerMetrics(existing: Server, sampleData: Partial<Server>
   }
   if (!Array.isArray(sampleData.loss)) {
     next.loss = appendMetricWindowPoint(existing, sampleData, ts, 'loss', 'lossField')
+  }
+  if (written && !Array.isArray(sampleData.ping) && next.ping !== existing.ping) {
+    written('ping', reportedPoint(sampleData, ts, 'pingField'))
+  }
+  if (written && !Array.isArray(sampleData.loss) && next.loss !== existing.loss) {
+    written('loss', reportedPoint(sampleData, ts, 'lossField'))
   }
   return next
 }
@@ -192,7 +302,8 @@ export interface WsConnectionTarget {
 }
 
 export interface WsManagerCallbacks {
-  onBatchFlush: (baseUrl: string, latestByServerId: Map<string, Partial<Server>>) => void
+  /** All sites in one throttle interval, keyed by base URL and then server id. */
+  onBatchFlush: (bySite: ReadonlyMap<string, ReadonlyMap<string, Partial<Server>>>) => void
   onTimeoutReached: () => void
   onVisibilityRestored: () => Promise<void> | void
   /**
@@ -250,6 +361,7 @@ export class CfsmWsManager {
   private timedOutByUserLimit = false
   private callbacks: WsManagerCallbacks
   private visibilityListener: (() => void) | null = null
+  private visibilityGeneration = 0
   private onlineListener: (() => void) | null = null
   /** When each base's socket last closed unexpectedly, until it opens again. */
   private closedAt = new Map<string, number>()
@@ -418,11 +530,11 @@ export class CfsmWsManager {
     this.clearFlushLoop()
     if (typeof window === 'undefined') return
     this.flushTimer = window.setInterval(() => {
-      for (const [baseUrl, serverMap] of this.sampleBuffer.entries()) {
-        if (serverMap.size === 0) continue
-        const snapshot = new Map(serverMap)
-        serverMap.clear()
-        this.callbacks.onBatchFlush(baseUrl, snapshot)
+      if (this.sampleBuffer.size) {
+        // Publish one snapshot so totals never mix this tick with another site's previous tick.
+        const snapshot = this.sampleBuffer
+        this.sampleBuffer = new Map()
+        this.callbacks.onBatchFlush(snapshot)
       }
       if (this.idle()) return
       this.checkAlive(Date.now())
@@ -460,11 +572,13 @@ export class CfsmWsManager {
     if (typeof document !== 'undefined') {
       this.visibilityListener = () => {
         if (this.stopped || this.timedOutByUserLimit) return
+        const generation = ++this.visibilityGeneration
         if (document.visibilityState === 'hidden') {
           this.closeAllSockets()
+          this.sampleBuffer.clear()
         } else if (document.visibilityState === 'visible') {
           void Promise.resolve(this.callbacks.onVisibilityRestored()).finally(() => {
-            if (this.stopped || this.timedOutByUserLimit) return
+            if (generation !== this.visibilityGeneration || this.idle()) return
             // The snapshot just reloaded covers the time away.
             this.closedAt.clear()
             this.attempts.clear()
@@ -484,6 +598,7 @@ export class CfsmWsManager {
   }
 
   private unbindListeners() {
+    this.visibilityGeneration++
     if (this.visibilityListener && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityListener)
     }
@@ -540,20 +655,32 @@ export class CfsmWsManager {
         }
         if (msg.type === 'batchUpdate' && Array.isArray(msg.updates)) {
           let buf = this.sampleBuffer.get(target.baseUrl)
-          if (!buf) {
-            buf = new Map()
-            this.sampleBuffer.set(target.baseUrl, buf)
-          }
           for (const upd of msg.updates) {
             if (!upd.serverId || !Array.isArray(upd.samples)) continue
             for (const s of upd.samples) {
               const payload = extractSamplePayload(s)
               if (!payload) continue
+              if (!buf) {
+                buf = new Map()
+                this.sampleBuffer.set(target.baseUrl, buf)
+              }
               const withTs = !payload.timestamp && s.ts ? { ...payload, timestamp: s.ts } : payload
               const prev = buf.get(upd.serverId)
               const patch = { ...prev, ...withTs }
+              // The last sample can omit metadata using null. It must not
+              // erase a real value (including '') received earlier this tick.
+              if (prev) {
+                for (const key of Object.keys(withTs) as (keyof Server)[]) {
+                  if (ignoredMetadata(key, withTs[key]) && prev[key] != null) {
+                    Object.assign(patch, { [key]: prev[key] })
+                  }
+                }
+              }
               if (prev?.ping_names && withTs.ping_names) {
                 patch.ping_names = { ...prev.ping_names, ...withTs.ping_names }
+              }
+              if (prev?.sysConfig && 'sysConfig' in withTs) {
+                patch.sysConfig = { ...prev.sysConfig, ...withTs.sysConfig }
               }
               buf.set(upd.serverId, patch)
             }

@@ -1,21 +1,20 @@
 import { useContext } from "react"
 
-import { PingConfig, type OpenNode } from "@/components/CardPing"
-import { hasVisibleBilling } from "@/lib/nodeStatus"
+import { PingConfig, TrafficFrame, type OpenNode } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { Flag } from "@/components/Flag"
 import { SearchIcon, ServerIcon } from "@/components/icons"
-import { NodeCard } from "@/components/NodeCard"
+import { billingDay, NodeCard } from "@/components/NodeCard"
 import { NodeTable } from "@/components/NodeTable"
 import { Toolbar, type View } from "@/components/Toolbar"
-import type { Node } from "@/lib/api"
+import { speedHistory, type Node } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import type { Rates } from "@/lib/cost"
-import { NO_FILTERS, STATUSES, type Filters, type Status } from "@/lib/filter"
+import { canSort, NO_FILTERS, STATUSES, type Filters, type Status } from "@/lib/filter"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filters, onFilters, onOpen, onPrefetch, toolbar, showGroups = true, price, ping, rates, primary, view, onView }: {
+export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filters, effectiveSort, onFilters, onOpen, onPrefetch, toolbar, showGroups = true, price, ping, rates, primary, view, onView }: {
   counts: Record<Status, number>
   nodes: Node[]
   groups: string[]
@@ -23,6 +22,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   group: string | null
   shown: Node[]
   filters: Filters
+  effectiveSort: Filters["sort"]
   onFilters: (filters: Filters) => void
   onOpen: OpenNode
   onPrefetch?: () => void
@@ -42,8 +42,9 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
     ...groups.map((g) => [g, g, nodes.filter((n) => n.group === g).length] as const),
     ...(ungrouped && groups.length ? [["", t("未分组"), ungrouped] as const] : []),
   ]
-  const priced = price && nodes.some(hasVisibleBilling)
+  const shownSort = canSort(shown, effectiveSort, price, ping) ? effectiveSort : "default"
   const { emptyMode } = useContext(PingConfig)
+  const day = billingDay()
   const regionNodeBase = filters.region
     ? nodes.find((n) => (n.country ?? "").toUpperCase() === filters.region)?.apiBase
     : undefined
@@ -114,7 +115,9 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
         {toolbar && nodes.length > 1 && (
           <Toolbar
             query={filters.query}
-            sort={filters.sort}
+            sort={shownSort}
+            nodes={shown}
+            price={price}
             ping={ping}
             onQuery={(query) => onFilters({ ...filters, query })}
             onSort={(sort) => onFilters({ ...filters, sort })}
@@ -141,10 +144,10 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
       ) : view === "table" ? (
         <div onPointerEnter={onPrefetch} onFocus={onPrefetch}>
           <NodeTable
-            sort={filters.sort}
+            sort={shownSort}
             onSort={(sort) => onFilters({ ...filters, sort })}
             nodes={shown}
-            price={priced}
+            price={price}
             ping={ping}
             rates={rates}
             primary={primary}
@@ -160,9 +163,11 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
           onPointerEnter={onPrefetch}
           onFocus={onPrefetch}
         >
-          {shown.map((n) => (
-            <NodeCard key={n.id} node={n} price={priced} rates={rates} primary={primary} onOpen={onOpen} />
-          ))}
+          <TrafficFrame value={speedHistory.at(-1)}>
+            {shown.map((n) => (
+              <NodeCard key={n.id} node={n} billingDay={day} price={price} rates={rates} primary={primary} onOpen={onOpen} />
+            ))}
+          </TrafficFrame>
         </div>
       )}
     </>

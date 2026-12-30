@@ -324,6 +324,14 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     expect(Object.values(mapped.probes)).toEqual(['电信', '联通', 'BGP'])
   })
 
+  it('keeps missing history directions distinct from measured zero rates', () => {
+    const mapped = mapHistoryToGlyphscape([
+      { timestamp: 1700000000000, net_in_speed: 0 },
+      { timestamp: 1700000060000, net_in_speed: NaN, net_out_speed: 25 },
+    ], serverToNode(baseServer))
+    expect(mapped.metrics.map((m) => [m.net_rx, m.net_tx])).toEqual([[0, undefined], [undefined, 25]])
+  })
+
   it('captures Worker-injected logo and resolves custom favicon with fallback', () => {
     document.head.innerHTML = ''
     resetInitialInjectedLogoCache()
@@ -623,6 +631,7 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     sample([online], t + 10_000)
     // Only the samples that saw the node online count; an offline one is a gap, not a zero.
     expect(nodeThroughput('n1').map((p) => p.at)).toEqual([t, t + 10_000])
+    expect(trafficPaths(nodeThroughput('n1'), (p) => p.rx, 40).lines).toHaveLength(2)
     expect(nodeThroughput('missing')).toEqual([])
 
     const pts = [

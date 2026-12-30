@@ -83,29 +83,38 @@ function ResultBadge({ result }: { result: UnlockResult | null }) {
 /** The detail page's unlock table: one row per service, a column per IP stack. */
 export function UnlockTable({ info }: { info: UnlockInfo }) {
   const checked = checkedText(info)
+  const split = info.rows.length > 3 ? Math.ceil(info.rows.length / 2) : info.rows.length
+  const header = (
+    <>
+      <span>{t("服务")}</span>
+      <span className="text-right">IPv4</span>
+      {info.hasV6 && <span className="text-right">IPv6</span>}
+    </>
+  )
   return (
-    <section className="min-w-0">
+    <section className="min-w-0 border-t pt-5">
       <h3 className="mb-1 text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">{t("流媒体 / AI 解锁")}</h3>
-      <div
-        className={cn(
-          "grid items-center gap-x-3 text-[13px]",
-          info.hasV6 ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,1fr)_auto]",
-        )}
-      >
-        <span className="py-1.5 text-[11px] text-muted-foreground">{t("服务")}</span>
-        <span className="py-1.5 text-right text-[11px] text-muted-foreground">IPv4</span>
-        {info.hasV6 && <span className="py-1.5 text-right text-[11px] text-muted-foreground">IPv6</span>}
-        {info.rows.map((row) => (
-          <div key={row.key} className="col-span-full grid grid-cols-subgrid items-center border-t border-dashed py-1.5">
-            <span className="min-w-0 text-xs break-words text-muted-foreground">{row.label}</span>
-            <span className="min-w-0 text-right">
-              <ResultBadge result={row.v4} />
-            </span>
-            {info.hasV6 && (
-              <span className="min-w-0 text-right">
-                <ResultBadge result={row.v6} />
-              </span>
-            )}
+      <div className={cn("grid gap-x-2 md:gap-x-10", split < info.rows.length ? "md:grid-cols-2" : "md:grid-cols-1",
+        info.hasV6 ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,1fr)_auto]",
+      )}>
+        {[info.rows.slice(0, split), info.rows.slice(split)].map((rows, i) => rows.length > 0 && (
+          <div key={i} className={cn(
+            "grid min-w-0 content-start items-center gap-x-3 text-[13px] max-md:col-span-full max-md:grid-cols-subgrid",
+            info.hasV6 ? "md:grid-cols-[minmax(0,1fr)_auto_auto]" : "md:grid-cols-[minmax(0,1fr)_auto]",
+          )}>
+            <div className={cn(
+              "col-span-full grid grid-cols-subgrid items-center py-1.5 text-[11px] text-muted-foreground",
+              i > 0 && "max-md:hidden",
+            )}>
+              {header}
+            </div>
+            {rows.map((row) => (
+              <div key={row.key} className="col-span-full grid grid-cols-subgrid items-center border-t border-dashed py-1.5">
+                <span className="min-w-0 text-xs break-words text-muted-foreground">{row.label}</span>
+                <span className="min-w-0 text-right"><ResultBadge result={row.v4} /></span>
+                {info.hasV6 && <span className="min-w-0 text-right"><ResultBadge result={row.v6} /></span>}
+              </div>
+            ))}
           </div>
         ))}
       </div>

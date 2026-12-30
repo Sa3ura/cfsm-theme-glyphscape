@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useId, useLayoutEffect, useMemo, useRe
 
 import { InIcon, OutIcon } from "@/components/icons"
 import { RouteBadge, RouteStrip } from "@/components/RouteBadge"
-import { evenGrain, nodeThroughput, SPEED_GAP, type Node } from "@/lib/api"
+import { grainDirection, nodeThroughput, SPEED_GAP, type Node, type SpeedPoint } from "@/lib/api"
 import { getCfsmCarriers, isProbeHiddenValue, type CfsmCarrierMeta } from "@/lib/cfsmAdapter"
 import { rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
@@ -280,6 +280,7 @@ export function usePingRanks(
     const map = new Map<string, number | null>()
     if (!active || !show) return map
     for (const n of nodes) {
+      if (!n.online) continue
       const lines = buildNodeProbeLines(n, probes)
       if (!lines.length) continue
       const answered = lines.map((l) => l.latest).filter((v): v is number => typeof v === "number")
@@ -622,8 +623,6 @@ const TRAFFIC_W = 100
 const TRAFFIC_H = 40
 const TRAFFIC_PAD = 3
 
-type TrafficPoint = { at: number; rx: number; tx: number }
-
 /** `近 N 分钟` for a span of samples, seconds below a minute. */
 function spanLabel(ms: number): string {
   const sec = Math.max(1, Math.round(ms / 1000))
@@ -631,22 +630,30 @@ function spanLabel(ms: number): string {
 }
 
 /** Line and area paths per unbroken run: a stretch longer than `SPEED_GAP` splits the line. */
-export function trafficPaths(history: TrafficPoint[], pick: (p: TrafficPoint) => number, top: number) {
+export function trafficPaths(history: SpeedPoint[], pick: (p: SpeedPoint) => number | null, top: number) {
   if (history.length < 2) return { lines: [] as string[], areas: [] as string[] }
   const t0 = history[0].at
   const span = Math.max(1, history[history.length - 1].at - t0)
   const x = (at: number) => ((at - t0) / span) * TRAFFIC_W
   const y = (v: number) => TRAFFIC_H - TRAFFIC_PAD - (Math.max(0, v) / top) * (TRAFFIC_H - TRAFFIC_PAD * 2)
-  const runs: TrafficPoint[][] = []
+  const runs: SpeedPoint[][] = []
+  let run: SpeedPoint[] | undefined
   for (const p of history) {
-    const run = runs[runs.length - 1]
-    if (run && p.at - run[run.length - 1].at <= SPEED_GAP) run.push(p)
-    else runs.push([p])
+    const value = pick(p)
+    if (value === null) {
+      run = undefined
+      continue
+    }
+    if (!run || p.breakBefore || p.at - run[run.length - 1].at > SPEED_GAP) {
+      run = []
+      runs.push(run)
+    }
+    run.push(p)
   }
   const lines: string[] = []
   const areas: string[] = []
   for (const run of runs) {
-    const pts = run.map((p) => `${x(p.at).toFixed(2)},${y(pick(p)).toFixed(2)}`)
+    const pts = grainDirection(run, pick).map((p) => `${x(p.at).toFixed(2)},${y(p.value).toFixed(2)}`)
     // A lone sample still gets a short tick so it is visible.
     const d = run.length === 1 ? `M${pts[0]} h0.6` : `M${pts.join(" L")}`
     lines.push(d)
@@ -673,24 +680,70 @@ export function pingBlockHeight(style: PingStyle, layout: PingLayout, lines: num
   return rows * ROW_H + (rows - 1) * 6
 }
 
+// A sample can advance the window even when React reuses the entire node.
+// Only traffic fills subscribe, independently of ping settings and node props.
+export const TrafficFrame = createContext<object | undefined>(undefined)
+
+const trafficTargets = new Map<Element, (near: boolean) => void>()
+let trafficObserver: IntersectionObserver | undefined
+
+function observeTraffic(element: Element, update: (near: boolean) => void) {
+  const observer = trafficObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) trafficTargets.get(entry.target)?.(entry.isIntersecting)
+  }, { rootMargin: "400px" })
+  trafficTargets.set(element, update)
+  observer.observe(element)
+  return () => {
+    trafficTargets.delete(element)
+    observer.unobserve(element)
+    if (!trafficTargets.size) {
+      observer.disconnect()
+      trafficObserver = undefined
+    }
+  }
+}
+
 /**
  * Fill for a card with no latency probes: the node's own up/down throughput over
  * the last minutes, accumulated in memory from the WebSocket feed (the same
  * samples as the hero chart). No extra request is made for it.
  */
-function TrafficFill({ node, height }: { node: Node; height: number }) {
+const TrafficFill = memo(function TrafficFill({ id, online, height }: { id: string; online: boolean; height: number }) {
   const footer = height >= FOOTER_MIN_H
   const chartMin = Math.max(16, height - ROW_H - 6 - (footer ? 19 : 0))
+  const box = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined")
+  useLayoutEffect(() => {
+    if (box.current && typeof IntersectionObserver !== "undefined") return observeTraffic(box.current, setNear)
+  }, [])
+  // Reserve the header, chart and optional footer before the first intersection.
+  // Mount the context consumer only near the viewport; it reads the latest window.
+  return (
+    <div ref={box} className="flex min-h-0 flex-1 flex-col pt-1 text-xs">
+      {near ? (
+        <TrafficChart id={id} online={online} footer={footer} chartMin={chartMin} />
+      ) : (
+        <div aria-hidden className="mt-1.5 min-h-[1.125rem]" style={{ height: `calc(1.125rem + ${chartMin + (footer ? 19 : 0)}px)` }} />
+      )}
+    </div>
+  )
+})
+
+function TrafficChart({ id, online, footer, chartMin }: { id: string; online: boolean; footer: boolean; chartMin: number }) {
   // A gradient id inside `url(#…)` must not carry useId's punctuation.
   const gid = `tf${useId().replace(/[^\w-]/g, "")}`
   const [hover, setHover] = useState<number | null>(null)
-  // `node` changes whenever its metrics do, which is also when a new sample lands.
-  const history = useMemo(() => (node.online ? evenGrain(nodeThroughput(node.id)) : []), [node])
+  const frame = useContext(TrafficFrame)
+  // Peaks and hover values describe actual reports. Only the SVG paths use bins.
+  const history = useMemo(() => (online ? nodeThroughput(id) : []), [id, online, frame])
   const model = useMemo(() => {
     if (history.length < 2) return null
-    const peakRx = Math.max(...history.map((p) => p.rx))
-    const peakTx = Math.max(...history.map((p) => p.tx))
-    const top = Math.max(peakRx, peakTx, 1024) * 1.12
+    const peak = (key: "rx" | "tx") => history.reduce<number | null>((max, p) =>
+      p[key] === null ? max : Math.max(max ?? 0, p[key]), null)
+    const peakRx = peak("rx")
+    const peakTx = peak("tx")
+    if (peakRx === null && peakTx === null) return null
+    const top = Math.max(peakRx ?? 0, peakTx ?? 0, 1024) * 1.12
     return {
       peakRx,
       peakTx,
@@ -715,7 +768,7 @@ function TrafficFill({ node, height }: { node: Node; height: number }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col pt-1 text-xs">
+    <>
       <div className="flex min-h-[1.125rem] items-center justify-between gap-1.5">
         <span className="tnum shrink-0 text-muted-foreground">
           {active && !footer ? hhmm(active.at, true) : t("实时流量")}
@@ -758,13 +811,14 @@ function TrafficFill({ node, height }: { node: Node; height: number }) {
                 </linearGradient>
               </defs>
               <line x1="0" y1={TRAFFIC_H - 0.5} x2={TRAFFIC_W} y2={TRAFFIC_H - 0.5} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
-              {model.rx.areas.map((d, i) => <path key={`a${i}`} d={d} fill={`url(#${gid}rx)`} />)}
-              {model.rx.lines.map((d, i) => (
-                <path key={`r${i}`} d={d} fill="none" stroke="var(--rx)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-              ))}
-              {model.tx.lines.map((d, i) => (
-                <path key={`t${i}`} d={d} fill="none" stroke="var(--tx)" strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-              ))}
+              {/* Each run starts with M, so gaps survive without a DOM node per run. */}
+              {model.rx.areas.length > 0 && <path d={model.rx.areas.join(" ")} fill={`url(#${gid}rx)`} />}
+              {model.rx.lines.length > 0 && (
+                <path d={model.rx.lines.join(" ")} fill="none" stroke="var(--rx)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              )}
+              {model.tx.lines.length > 0 && (
+                <path d={model.tx.lines.join(" ")} fill="none" stroke="var(--tx)" strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              )}
             </svg>
             {active && (
               <span
@@ -788,11 +842,11 @@ function TrafficFill({ node, height }: { node: Node; height: number }) {
         <div className="mt-1.5 flex flex-1 flex-col justify-end" style={{ minHeight: chartMin + (footer ? 19 : 0) }}>
           <div className="border-t border-dashed border-muted-foreground/40" />
           <div className="mt-1 h-[15px] text-[10px] text-muted-foreground/80">
-            {node.online ? t("正在记录实时流量…") : t("离线，暂无实时流量")}
+            {online ? t("正在记录实时流量…") : t("离线，暂无实时流量")}
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }
 
@@ -907,7 +961,7 @@ function EmptyPingSlot({ node, mode, ghostLines, style, layout }: {
       {mode === "info" ? (
         <>
           {routes && <div ref={stripRef} className="mb-1 pt-0.5">{routes}</div>}
-          <TrafficFill node={node} height={Math.max(ROW_H * 2, pingBlockHeight(style, layout, ghostLines) - stripH)} />
+          <TrafficFill id={node.id} online={node.online} height={Math.max(ROW_H * 2, pingBlockHeight(style, layout, ghostLines) - stripH)} />
         </>
       ) : (
         <PingSkeleton lines={ghostLines} style={style} layout={layout} routes={routes} />

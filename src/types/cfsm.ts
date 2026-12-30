@@ -64,8 +64,8 @@ export interface Server {
   sort_order: number
   cpu: number
   load_avg: string
-  net_in_speed: number
-  net_out_speed: number
+  net_in_speed?: number | null
+  net_out_speed?: number | null
   net_rx: number
   net_tx: number
   net_rx_monthly: number

@@ -3,7 +3,8 @@ import { useEffect, useRef } from "react"
 import { ChoiceMenu } from "@/components/ChoiceMenu"
 import { GridIcon, RowsIcon, SearchIcon, SortIcon } from "@/components/icons"
 
-import { SORTS, type SortKey } from "@/lib/filter"
+import type { Node } from "@/lib/api"
+import { canSort, SORTS, type SortKey } from "@/lib/filter"
 import { t } from "@/lib/i18n"
 
 // One look for both controls, at the height of the group tabs beside them.
@@ -20,11 +21,13 @@ const FIELD =
  */
 export type View = "cards" | "table"
 
-export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onView }: {
+export function Toolbar({ query, sort, view, nodes, price, ping, onQuery, onSort, onView }: {
   query: string
   sort: SortKey
   view: View
-  ping?: boolean
+  nodes: Node[]
+  price: boolean
+  ping: boolean
   onQuery: (query: string) => void
   onSort: (sort: SortKey) => void
   onView: (view: View) => void
@@ -47,7 +50,7 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)
   }, [])
-  const sorts = SORTS.filter(([key]) => ping || key !== "ping").map(([value, label]) => ({ value, label: t(label) }))
+  const sorts = SORTS.filter(([key]) => canSort(nodes, key, price, ping)).map(([value, label]) => ({ value, label: t(label) }))
   const current = sorts.find((s) => s.value === sort)?.label ?? sorts[0].label
   return (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto xl:ml-auto">

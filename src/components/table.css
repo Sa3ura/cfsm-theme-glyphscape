@@ -46,7 +46,14 @@
   }
 }
 
-@container node-table (width < 44rem) {
+@container node-table (width < 72rem) {
+  .node-table-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container node-table (width < 40rem) {
   .node-table-row > [data-cell] {
     grid-column: span 2;
   }
@@ -74,6 +81,7 @@
 
 @container node-table (width < 23rem) {
   .node-table-row {
+    padding-inline: 0.75rem;
     contain-intrinsic-block-size: auto 14rem;
   }
 
@@ -94,35 +102,47 @@
   }
 }
 
-@container node-table (44rem <= width < 72rem) {
+@container node-table (40rem <= width < 72rem) {
   .node-table-row {
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    contain-intrinsic-block-size: auto 9rem;
+    contain-intrinsic-block-size: auto 7rem;
   }
 
   .node-table-row > [data-cell] {
-    grid-column: span 3;
+    grid-column: span 2;
   }
 
   .node-table-row > [data-cell="node"] {
-    grid-column: span 9;
-  }
-
-  .node-table-row > [data-cell="ping"],
-  .node-table-row > [data-cell="traffic"],
-  .node-table-row > [data-cell="billing"] {
     grid-column: span 4;
   }
 
-  .node-table[data-ping]:not([data-traffic]) [data-cell="ping"],
-  .node-table:not([data-traffic])[data-ping] [data-cell="billing"],
-  .node-table:not([data-ping])[data-traffic] [data-cell="traffic"],
-  .node-table:not([data-ping])[data-traffic] [data-cell="billing"] {
+  .node-table-row > [data-cell="status"] {
+    justify-self: stretch;
+  }
+
+  .node-table-row > [data-cell="speed"],
+  .node-table-row > [data-cell="ping"],
+  .node-table-row > [data-cell="traffic"],
+  .node-table-row > [data-cell="billing"] {
+    grid-column: span 3;
+  }
+
+  /* Leave enough room for four probe names when all four lower cells are present. */
+  .node-table[data-ping][data-traffic] [data-cell="speed"] {
+    grid-column: span 2;
+  }
+
+  .node-table[data-ping][data-traffic] [data-cell="ping"] {
+    grid-column: span 4;
+  }
+
+  .node-table:not([data-ping], [data-traffic]) :is([data-cell="speed"], [data-cell="billing"]) {
     grid-column: span 6;
   }
 
-  .node-table:not([data-traffic]):not([data-ping]) [data-cell="billing"] {
-    grid-column: span 12;
+  .node-table[data-ping]:not([data-traffic]) :is([data-cell="speed"], [data-cell="ping"], [data-cell="billing"]),
+  .node-table[data-traffic]:not([data-ping]) :is([data-cell="speed"], [data-cell="traffic"], [data-cell="billing"]) {
+    grid-column: span 4;
   }
 }
 

@@ -15,20 +15,25 @@ import {
  */
 
 export type Row = { ts: number } & Record<string, unknown>
-export type Scale = "linear" | "log" | "sqrt"
+export type Scale = "linear" | "sqrt"
 
 export type Series =
-  /** A line through `key`'s numbers. A missing value breaks it, unless `connect`. */
-  | { kind: "line"; key: string; stroke: string; dash?: string; width?: number; opacity?: number; connect?: boolean; solo?: boolean; active?: boolean }
+  /**
+   * A line through `key`'s numbers. A missing value breaks it, unless `connect`.
+   * `place` is where on the value axis a number goes, for an axis that is not in
+   * the numbers' own unit.
+   */
+  | { kind: "line"; key: string; place?: (v: number) => number; stroke: string; dash?: string; width?: number; opacity?: number; connect?: boolean; solo?: boolean; active?: boolean }
   /** A line filled down to the axis floor. */
   | { kind: "area"; key: string; stroke: string; fillOpacity: number; width?: number; solo?: boolean; active?: boolean }
-  /** The range `key`'s `[low, high]` pairs span, filled, its upper edge drawn faintly. */
-  | { kind: "band"; key: string; fill: string; fillOpacity: number; stroke?: string; strokeOpacity?: number; connect?: boolean }
+  /** The range `key`'s `[low, high]` pairs span, filled, the edge of the highs drawn faintly. */
+  | { kind: "band"; key: string; place?: (v: number) => number; fill: string; fillOpacity: number; stroke?: string; strokeOpacity?: number; connect?: boolean }
 
 export type TimeAxis = { domain: [number, number]; ticks: number[]; format: (ts: number) => string }
-export type ValueAxis = { domain: [number, number]; ticks: number[]; format: (v: number) => string; scale?: Scale; width: number }
+/** `middle` is the tick both halves of a folded axis start from, ruled solid. */
+export type ValueAxis = { domain: [number, number]; ticks: number[]; format: (v: number) => string; scale?: Scale; width: number; middle?: number }
 
-/** Room right of the plot for the last time label, centred on its tick, and above it for the top one. */
+/** Room right of the plot for time labels and above it for the top value label. */
 export const MARGIN = { top: 4, right: 16, bottom: 0, left: 0 }
 /** The time labels' row under the plot. */
 const X_AXIS = 30
@@ -70,13 +75,13 @@ function useWidth() {
 }
 
 function yScale(axis: ValueAxis, top: number, bottom: number) {
-  const f = axis.scale === "log" ? Math.log10 : axis.scale === "sqrt" ? Math.sqrt : (v: number) => v
+  const f = axis.scale === "sqrt" ? Math.sqrt : (v: number) => v
   const [d0, d1] = axis.domain
-  const a = f(axis.scale === "log" ? Math.max(d0, 1e-9) : Math.max(d0, axis.scale === "sqrt" ? 0 : d0))
+  const a = f(axis.scale === "sqrt" ? Math.max(d0, 0) : d0)
   const b = f(d1)
   const span = b - a || 1
   return (v: number) => {
-    const c = axis.scale === "log" ? Math.max(v, d0, 1e-9) : axis.scale === "sqrt" ? Math.max(v, 0) : v
+    const c = axis.scale === "sqrt" ? Math.max(v, 0) : v
     return bottom - ((f(c) - a) / span) * (bottom - top)
   }
 }
@@ -98,6 +103,12 @@ const fmt = (n: number) => (Math.round(n * 10) / 10).toString()
 
 type Geometry = { w: number; h: number; left: number; right: number; top: number; bottom: number; x: (ts: number) => number; y: (v: number) => number }
 
+/** Where a series draws a number of its own. */
+const yOf = (s: Series, g: Geometry) => {
+  const place = s.kind === "area" ? undefined : s.place
+  return place ? (v: number) => g.y(place(v)) : g.y
+}
+
 function paths(rows: Row[], series: Series[], g: Geometry) {
   return series.map((s) => {
     const segs: string[] = []
@@ -105,6 +116,7 @@ function paths(rows: Row[], series: Series[], g: Geometry) {
     const dots: [number, number][] = []
     let run: [number, number][] = []
     let runLow: [number, number][] = []
+    const y = yOf(s, g)
     const flush = () => {
       if (run.length) {
         if (s.kind === "line") segs.push("M" + run.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join("L"))
@@ -127,14 +139,14 @@ function paths(rows: Row[], series: Series[], g: Geometry) {
       const x = g.x(r.ts)
       if (s.kind === "band") {
         if (Array.isArray(v) && typeof v[0] === "number" && typeof v[1] === "number") {
-          run.push([x, g.y(v[1])])
-          runLow.push([x, g.y(v[0])])
+          run.push([x, y(v[1])])
+          runLow.push([x, y(v[0])])
         } else if (!s.connect) flush()
         continue
       }
       if (typeof v === "number") {
-        run.push([x, g.y(v)])
-        if (s.solo && (r.solo as Record<string, true> | undefined)?.[s.key]) dots.push([x, g.y(v)])
+        run.push([x, y(v)])
+        if (s.solo && (r.solo as Record<string, true> | undefined)?.[s.key]) dots.push([x, y(v)])
       } else if (!(s.kind === "line" && s.connect)) flush()
     }
     flush()
@@ -142,17 +154,23 @@ function paths(rows: Row[], series: Series[], g: Geometry) {
   })
 }
 
-/** Which ticks fit: those whose label clears the one before it by a few pixels, and the plot's ends. */
-function fitTicks(axis: TimeAxis, g: Geometry): number[] {
-  const kept: number[] = []
+type TimeTick = { ts: number; x: number; labelX: number; label: string }
+
+/** Keep round times near the ends by shifting their labels inside the available width. */
+function fitTicks(axis: TimeAxis, g: Geometry): TimeTick[] {
+  const kept: TimeTick[] = []
+  const [from, to] = axis.domain
   let end = -Infinity
-  for (const t of axis.ticks) {
-    const x = g.x(t)
-    const half = (axis.format(t).length * CHAR) / 2
-    if (x - half < end + 12) continue
-    if (x - half < g.left - 2 || x + half > g.w) continue
-    kept.push(t)
-    end = x + half
+  for (const ts of axis.ticks) {
+    if (ts < from || ts > to) continue
+    const x = g.x(ts)
+    const label = axis.format(ts)
+    const half = (label.length * CHAR) / 2
+    if (g.left + 2 * half > g.w) continue
+    const labelX = Math.min(g.w - half, Math.max(g.left + half, x))
+    if (labelX - half < end + 12) continue
+    kept.push({ ts, x, labelX, label })
+    end = labelX + half
   }
   return kept
 }
@@ -283,7 +301,7 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
         <svg
           width={w}
           height={h}
-          className="plot block touch-pan-y select-none"
+          className="plot block max-w-full touch-pan-y select-none"
           role={focusable ? "application" : "img"}
           aria-label={label}
           tabIndex={focusable ? 0 : undefined}
@@ -301,7 +319,7 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
             if (e.pointerType === "mouse") point(null)
           }}
         >
-          <Frame g={g} value={value} time={time} ticks={ticks} />
+          <Frame g={g} value={value} ticks={ticks} />
           <defs>
             <clipPath id={clip}>
               <rect x={g.left} y={g.top - 4} width={g.right - g.left} height={g.bottom - g.top + 8} />
@@ -347,24 +365,27 @@ export const Plot = memo(function Plot({ rows, time, value, series, sync, focusa
 })
 
 /** The grid and both axes' labels. */
-const Frame = memo(function Frame({ g, value, time, ticks }: { g: Geometry; value: ValueAxis; time: TimeAxis; ticks: number[] }) {
+const Frame = memo(function Frame({ g, value, ticks }: { g: Geometry; value: ValueAxis; ticks: TimeTick[] }) {
   return (
     <g className="tnum" fontSize={FONT} fill="currentColor">
       {value.ticks.map((v) => {
         const y = g.y(v)
         return (
           <g key={v}>
-            <line x1={g.left} x2={g.right} y1={y} y2={y} className="stroke-border" strokeDasharray="3 3" />
+            <line x1={g.left} x2={g.right} y1={y} y2={y} className={v === value.middle ? "stroke-foreground/25" : "stroke-border"} strokeDasharray={v === value.middle ? undefined : "3 3"} />
             <text x={g.left - 8} y={y} textAnchor="end" dominantBaseline="central">
               {value.format(v)}
             </text>
           </g>
         )
       })}
-      {ticks.map((t) => (
-        <text key={t} x={g.x(t)} y={g.bottom + 16} textAnchor="middle" dominantBaseline="central">
-          {time.format(t)}
-        </text>
+      {ticks.map(({ ts, x, labelX, label }) => (
+        <g key={ts}>
+          <line x1={x} x2={x} y1={g.bottom} y2={g.bottom + 4} className="stroke-border" />
+          <text x={labelX} y={g.bottom + 16} textAnchor="middle" dominantBaseline="central">
+            {label}
+          </text>
+        </g>
       ))}
     </g>
   )
@@ -381,7 +402,7 @@ function Cursor({ g, row, series }: { g: Geometry; row: Row; series: Series[] })
         if (s.kind === "band" || s.active === false) return null
         const v = row[s.key]
         if (typeof v !== "number") return null
-        return <circle key={s.key} cx={x} cy={g.y(v)} r={3} fill={s.stroke} stroke="var(--card)" strokeWidth={2} />
+        return <circle key={s.key} cx={x} cy={yOf(s, g)(v)} r={3} fill={s.stroke} stroke="var(--card)" strokeWidth={2} />
       })}
     </g>
   )

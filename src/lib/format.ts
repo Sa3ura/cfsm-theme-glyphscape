@@ -48,8 +48,8 @@ export function axisBytes(v: number): string {
   return bytes(v, v / 1024 ** unitOf(v) >= 100 ? 0 : 1).replace(".0 ", " ")
 }
 
-export function rate(n: number): string {
-  return `${bytes(n, 1)}/s`
+export function rate(n: number | null | undefined): string {
+  return n == null ? "—" : `${bytes(n, 1)}/s`
 }
 
 /** Not capped: a plan used past its quota reads as 209%, not 100%. */
@@ -337,11 +337,24 @@ export function quarters(top: number): number[] {
  * spacing is the median gap rather than the hub's bucket: an agent reporting
  * every few minutes leaves a row only every few buckets.
  *
- * See `Spacing` for `joined`, `floor` and `least`.
+ * A live row is stamped at the last report in its bucket. With raw `reports`,
+ * measure the silence up to the first report in the next bucket, so filling
+ * that bucket cannot lengthen an outage. All times use the same units.
  */
-export function withGaps<T extends { ts: number }>(rows: T[], spacing: Spacing = {}): (T | { ts: number })[] {
-  const gap = isGap(rows.map((r) => r.ts), spacing)
-  return rows.flatMap((r, i) => (i > 0 && gap(rows[i - 1].ts, r.ts) ? [{ ts: (r.ts + rows[i - 1].ts) / 2 }, r] : [r]))
+export function withGaps<T extends { ts: number }>(rows: T[], spacing: Spacing = {}, reports?: number[]): (T | { ts: number })[] {
+  const gap = isGap(reports ?? rows.map((r) => r.ts), spacing)
+  const result: (T | { ts: number })[] = []
+  let next = 0
+  for (const row of rows) {
+    const prev = result.at(-1)
+    if (prev) {
+      if (reports) while (next < reports.length && reports[next] <= prev.ts) next++
+      const first = reports?.[next] ?? row.ts
+      if (gap(prev.ts, first)) result.push({ ts: (prev.ts + first) / 2 })
+    }
+    result.push(row)
+  }
+  return result
 }
 
 /**
@@ -357,8 +370,7 @@ export function withGaps<T extends { ts: number }>(rows: T[], spacing: Spacing =
 export type Spacing = { joined?: number; floor?: number; least?: number }
 
 /** Whether the stretch from one row to the next, in `times`, is a gap in the node's reports. */
-function isGap(times: number[], { joined, floor = 0, least = 0 }: Spacing): (from: number, to: number) => boolean {
-  const usual = usualGap(times, floor)
+function isGap(times: number[], { joined, floor = 0, least = 0 }: Spacing, usual = usualGap(times, floor)): (from: number, to: number) => boolean {
   return (from, to) => to !== joined && to - from > Math.max(2 * usual, least)
 }
 
@@ -399,7 +411,7 @@ export function reporting(
 ): Reporting | null {
   if (times.length < 3) return null
   const usual = usualGap(times, spacing.floor)
-  const gap = isGap(times, spacing)
+  const gap = isGap(times, spacing, usual)
   const half = usual / 2
   const spans: [number, number][] = []
   const add = (a: number, b: number) => {
@@ -444,37 +456,35 @@ export function reporting(
  */
 const rung = (i: number) => 1024 ** Math.floor(i / 3) * 10 ** (i % 3)
 
-/** The rung of `RATE_FLOOR`. */
-const FLOOR = 3
-
 /**
- * The lowest rate drawn, 1 KB/s, since a log axis has no zero. An agent's own
- * reports run below it, 0.2 to 0.7 KB/s each way across nine nodes over a week,
- * so a node doing nothing else lies along the floor rather than drawing that
- * traffic, magnified, as activity.
+ * The lowest rung of a rate axis, 100 B/s, and the lowest its top may be, 10 KB/s.
+ * An agent's own reports run between them, 0.2 to 0.7 KB/s each way across nine
+ * nodes over a week: a node doing nothing else is drawn, and drawn as idle.
  */
-export const RATE_FLOOR = rung(FLOOR)
+const [FLOOR, LEAST_TOP] = [2, 4]
 
 /**
- * A logarithmic axis for transfer rates, from the rung at or below `low` to the
- * rung at or above `high`, and no lower than `RATE_FLOOR`.
+ * A logarithmic axis for transfer rates, from a step below `low` to the rung at
+ * or above `high`.
  *
  * At most six labels, counted down from the top, which is the one that says how
- * far the axis reaches. Six label every rung from the floor to 100 MB/s, the
- * bursts of a gigabit port, so an idle line lies on a labelled gridline; on a
- * panel 120 px tall they sit 24 px apart. Wider spans take every other rung:
- * 1 KB/s to 1 GB/s is seven, and a label on each would sit 20 px from the next.
+ * far the axis reaches; wider spans take every other rung.
  */
 export function rateAxis(low: number, high: number): { domain: [number, number]; ticks: number[] } {
   const [bottom, top] = rateRungs(low, high)
   return { domain: [rung(bottom), rung(top)], ticks: rungTicks(bottom, top) }
 }
 
-/** The rungs `rateAxis` spans: the one at or below `low`, and the one at or above `high`, at least one apart. */
+/**
+ * The rungs `rateAxis` spans: the last but one at or below `low`, and the one at
+ * or above `high`. A whole step below the slowest, or `mirrored` drew that one
+ * close to the middle, and every line jumped as it crossed a rung: the first is
+ * 1 KB/s, about which an idle node's minutes wander.
+ */
 function rateRungs(low: number, high: number): [number, number] {
   let bottom = FLOOR
-  while (rung(bottom + 1) <= Math.min(low, high)) bottom++
-  let top = bottom + 1
+  while (rung(bottom + 2) <= Math.min(low, high)) bottom++
+  let top = Math.max(bottom + 1, LEAST_TOP)
   while (rung(top) < high) top++
   return [bottom, top]
 }
@@ -497,17 +507,47 @@ function rungTicks(bottom: number, top: number): number[] {
  * unit. A top of five times a rung is labelled too, seven tenths of a decade
  * above the rung beneath, so the axis still says how far it reaches; a top of
  * twice one is not, as it would sit three tenths of a decade from the rung's
- * label, which is near the top anyway. An axis spanning less than a decade
- * above its floor keeps the whole decade, or an idle line's noise would fill
- * the panel.
+ * label, which is near the top anyway. An axis of a single decade keeps all of
+ * it, as does one no higher than `LEAST_TOP`, or an idle line's noise would
+ * fill the panel.
  */
 export function snugRateAxis(low: number, high: number): { domain: [number, number]; ticks: number[] } {
   const [bottom, top] = rateRungs(low, high)
   const below = rung(top - 1)
-  const times = top - 1 > bottom ? [2, 5].find((k) => below * k >= high * 1.1) : undefined
+  const times = top > Math.max(bottom + 1, LEAST_TOP) ? [2, 5].find((k) => below * k >= high * 1.1) : undefined
   if (times === undefined) return rateAxis(low, high)
   const ticks = rungTicks(bottom, top - 1)
   return { domain: [rung(bottom), below * times], ticks: times === 5 && !narrowScreen() ? [...ticks, below * 5] : ticks }
+}
+
+/**
+ * A rate axis folded about zero: what goes out above the middle, what comes in
+ * below it. On one side two lines of much the same rate, each with its band of
+ * peaks, drew over each other for the length of the panel.
+ *
+ * A logarithm has no zero, and folded about its lowest rung the middle held
+ * every rate up to there: on four nodes of nine, both lines, one over the other.
+ * So one is added to the rate, counted in that rung: decades well above it, and
+ * near the middle even steps down to nothing at all.
+ *
+ * At most three gridlines a side, as each has half the panel's height. Counted
+ * from the outermost, which is the one that says how far the axis reaches; one
+ * within a sixth of the way, 10 px, would run into the middle's label.
+ */
+export function mirrored({ domain: [lowest, top], ticks }: { domain: [number, number] | number[]; ticks: number[] }) {
+  const decades = (v: number) => Math.log10(1 + Math.max(0, v) / lowest)
+  const reach = decades(top)
+  const clear = ticks.map(decades).filter((d) => d >= reach / 6)
+  const every = Math.ceil(clear.length / 3)
+  const kept = clear.filter((_, i) => (clear.length - 1 - i) % every === 0)
+  return {
+    domain: [-reach, reach] as [number, number],
+    ticks: [...kept.map((d) => -d).reverse(), 0, ...kept],
+    up: decades,
+    down: (v: number) => 0 - decades(v),
+    /** The rate a gridline stands for, on either side: whole again after the logarithm. */
+    rate: (tick: number) => Math.round(lowest * (10 ** Math.abs(tick) - 1)),
+  }
 }
 
 /**

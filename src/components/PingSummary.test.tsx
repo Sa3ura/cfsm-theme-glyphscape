@@ -111,7 +111,7 @@ describe("NodeDetail latency fact", () => {
     ping_ct: 30, ping_cu: 40, ping_cm: 50, ping_bd: 60, loss_ct: 0, loss_cu: 0, loss_cm: 0, loss_bd: 0,
   } as unknown as Server
 
-  const mountDetail = (over: Partial<Server>, show = true, authorization = false) => {
+  const mountDetail = (over: Partial<Server>, show = true, authorization = false, tab: "latency" | "resources" = "latency") => {
     const host = document.createElement("div")
     document.body.append(host)
     const root = dom.createRoot(host)
@@ -120,7 +120,7 @@ describe("NodeDetail latency fact", () => {
     act(() => root.render(
       <card.PingConfig.Provider value={{ show, probes: "cu,ct", layout: "rows", style: "blocks", emptyMode: "compact" }}>
         <detail.NodeDetail
-          node={node} allowLongHistory={false} price tab="latency" onTab={onTab}
+          node={node} allowLongHistory={false} price tab={tab} onTab={onTab}
           rates={{ cny: { CNY: 1, USD: 7 }, date: "", live: false }} primary="CNY"
           turnstileEnabled={false} onUnauthorized={() => {}} onForbidden={() => {}}
         />
@@ -128,6 +128,93 @@ describe("NodeDetail latency fact", () => {
     ))
     return { host, onTab, done: () => act(() => root.unmount()) }
   }
+
+  it("places live readings and charts before the machine and route facts", () => {
+    const { host, done } = mountDetail({ route_ct: "CTGNet" })
+    const charts = host.querySelector("#node-charts")!
+    const overview = host.querySelector('dl[aria-label="概览"]')!
+    expect(overview.textContent).toContain("实时速率")
+    expect(overview.compareDocumentPosition(charts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(charts.compareDocumentPosition(host.querySelector("h3")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(host.textContent).toContain("三网回程")
+    done()
+  })
+
+  it("moves focus back to the latency tab from the full-width summary", () => {
+    const { host, onTab, done } = mountDetail({}, true, false, "resources")
+    try {
+      const summary = host.querySelector("[data-probe]")!.closest("button")!
+      expect(summary.closest("section")!.parentElement!.classList.contains("md:grid-cols-2")).toBe(false)
+      const charts = host.querySelector<HTMLElement>("#node-charts")!
+      charts.scrollIntoView = vi.fn()
+      summary.focus()
+      act(() => summary.click())
+      expect(onTab).toHaveBeenCalledWith("latency")
+      expect(document.activeElement).toBe(host.querySelector("#node-tab-latency"))
+      expect(charts.scrollIntoView).toHaveBeenCalledOnce()
+    } finally {
+      done()
+    }
+  })
+
+  it("translates unlimited traffic in the detail facts", async () => {
+    const { getLang, setLang } = await import("@/lib/i18n")
+    const lang = getLang()
+    setLang("en")
+    const { host, done } = mountDetail({ traffic_limit: "0" })
+    try {
+      expect(host.textContent).toContain("Unlimited")
+      expect(host.textContent).not.toContain("不限")
+    } finally {
+      done()
+      setLang(lang)
+    }
+  })
+
+  it.each(["latency", "resources"] as const)("ages offline %s charts without a socket push or another request", async (tab) => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    vi.useFakeTimers()
+    const last = Math.floor(Date.now() / 1000) * 1000 - 300_000
+    const history = Array.from({ length: 11 }, (_, i) => ({
+      timestamp: last - (10 - i) * 60_000, cpu: 15, ping_ct: 10, loss_ct: 0,
+    }))
+    const fetchHistory = vi.mocked(fetchServerHistory)
+    fetchHistory.mockClear()
+    fetchHistory.mockResolvedValueOnce({ data: history, status: 200, baseUrl: "" })
+    const { host, done } = mountDetail({ last_updated: last, timestamp: last }, true, false, tab)
+    try {
+      await act(async () => vi.advanceTimersByTimeAsync(100))
+      const panel = host.querySelector<HTMLElement>('[role="tabpanel"]')!
+      expect(panel.textContent).toContain(tab === "latency" ? "电信" : "在线率")
+      await act(async () => vi.advanceTimersByTimeAsync(360_000))
+      expect(panel.textContent).toContain(tab === "latency" ? "这段时间没有延迟数据" : "这段时间没有历史数据")
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+    } finally {
+      done()
+      vi.useRealTimers()
+    }
+  })
+
+  it("releases reserved chart height on failure and on an empty retry", async () => {
+    const { fetchServerHistory } = await import("@/lib/cfsmApi")
+    const fetchHistory = vi.mocked(fetchServerHistory)
+    fetchHistory.mockClear()
+    fetchHistory.mockResolvedValueOnce({ error: "unavailable", status: 503, baseUrl: "" })
+      .mockResolvedValueOnce({ data: [], status: 200, baseUrl: "" })
+    const { host, done } = mountDetail({ last_updated: Date.now() - 3600000 })
+    try {
+      await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+      const panel = host.querySelector<HTMLElement>('[role="tabpanel"]')!
+      expect(panel.querySelector('[role="alert"]')?.textContent).toContain("unavailable")
+      expect(panel.style.minHeight).toBe("")
+      await act(async () => panel.querySelector("button")!.click())
+      expect(panel.textContent).toContain("这段时间没有延迟数据")
+      expect(panel.style.minHeight).toBe("")
+      expect(fetchHistory).toHaveBeenCalledTimes(2)
+    } finally {
+      done()
+    }
+  })
 
   it("shows admins the value without revealing hidden dates or days", () => {
     const { host, done } = mountDetail({ expire_date: "2099-12-01", sysConfig: { show_expire: false } }, true, true)

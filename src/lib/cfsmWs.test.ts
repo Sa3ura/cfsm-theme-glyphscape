@@ -57,6 +57,40 @@ describe('CfsmWsManager liveness', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('only reconnects after the latest visibility restore settles', async () => {
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const releases: (() => void)[] = []
+    const flush = vi.fn()
+    const { m } = manager({
+      onBatchFlush: flush,
+      onVisibilityRestored: () => new Promise<void>(resolve => releases.push(resolve)),
+    })
+    const show = (value: DocumentVisibilityState) => {
+      state.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    try {
+      m.start([target])
+      latest().open()
+      const samples = [{ ts: Date.now(), data: { net_in_speed: 42 } }]
+      latest().onmessage?.({ data: JSON.stringify({ type: 'batchUpdate', updates: [{ serverId: 'a', samples }] }) })
+      show('hidden')
+      show('visible')
+      show('hidden')
+      show('visible')
+      releases[0]()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(FakeSocket.all).toHaveLength(1)
+      expect(flush).not.toHaveBeenCalled()
+      releases[1]()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(FakeSocket.all).toHaveLength(2)
+    } finally {
+      m.stop()
+    }
   })
 
   it('reports down until the socket opens, and again when it drops', () => {
@@ -77,11 +111,18 @@ describe('CfsmWsManager liveness', () => {
     m.start([target])
     const ws = latest()
     ws.open()
-    const samples = [{ ping_names: { custom_ct: 'A' } }, { ping_names: { node_4: 'B' } }, { ping_ct: 12 }]
+    const samples = [
+      { ping_names: { custom_ct: 'A' }, sysConfig: { show_price: false }, route_ct: '', route_go_cm: 'CMI', unlock_meta: 'new' },
+      { ping_names: { node_4: 'B' }, sysConfig: { long_history_points: 60 }, route_ct: null, route_go_cm: null, unlock_meta: null },
+      { ping_ct: 12, ping_cu: null, loss_cm: false },
+    ]
       .map(data => ({ ts: Date.now(), data }))
     ws.onmessage?.({ data: JSON.stringify({ type: 'batchUpdate', updates: [{ serverId: 'a', samples }] }) })
     vi.advanceTimersByTime(1000)
-    expect(flush.mock.calls[0][1].get('a')).toMatchObject({ ping_names: { custom_ct: 'A', node_4: 'B' }, ping_ct: 12 })
+    expect(flush.mock.calls[0][0].get('').get('a')).toMatchObject({
+      ping_names: { custom_ct: 'A', node_4: 'B' }, ping_ct: 12, ping_cu: null, loss_cm: false,
+      sysConfig: { show_price: false, long_history_points: 60 }, route_ct: '', route_go_cm: 'CMI', unlock_meta: 'new',
+    })
     m.stop()
   })
 

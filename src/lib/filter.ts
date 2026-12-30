@@ -23,20 +23,34 @@ export type SortKey = (typeof SORTS)[number][0]
 
 export const isSortKey = (v: unknown): v is SortKey => SORTS.some(([key]) => key === v)
 
+/** A stored sort and the sort controls must respect the same display settings. */
+export function canSort(nodes: Node[], key: SortKey, price: boolean, ping: boolean): boolean {
+  switch (key) {
+    case "ping": return ping
+    case "traffic": return nodes.some(showsTraffic)
+    case "expiry": return nodes.some((n) => n.sysConfig?.show_expire !== false)
+    case "price": return price && nodes.some((n) => n.sysConfig?.show_price !== false && monthly(n) !== null)
+    default: return true
+  }
+}
+
 const RANK: Record<Exclude<SortKey, "default" | "name" | "ping">, (n: Node) => number | null> = {
-  cpu: (n) => n.metrics?.cpu ?? null,
-  mem: (n) => (n.metrics ? percent(n.metrics.mem_used, n.metrics.mem_total) : null),
-  disk: (n) => (n.metrics ? percent(n.metrics.disk_used, n.metrics.disk_total) : null),
+  cpu: (n) => n.online ? n.metrics?.cpu ?? null : null,
+  mem: (n) => (n.online && n.metrics ? percent(n.metrics.mem_used, n.metrics.mem_total) : null),
+  disk: (n) => (n.online && n.metrics ? percent(n.metrics.disk_used, n.metrics.disk_total) : null),
   traffic: (n) => {
+    if (!showsTraffic(n)) return null
     const used = monthUsage(n)
     return n.traffic_limit > 0 ? 1e6 + percent(used, n.traffic_limit) : used / 2 ** 50
   },
-  speed: (n) => (n.metrics ? n.metrics.net_rx + n.metrics.net_tx : null),
+  speed: ({ online, metrics: m }) =>
+    online && m && (m.net_rx != null || m.net_tx != null) ? (m.net_rx ?? 0) + (m.net_tx ?? 0) : null,
   expiry: (n) => {
+    if (n.sysConfig?.show_expire === false) return null
     const days = daysLeft(n)
     return days === null ? null : -days
   },
-  price: (n) => monthly(n),
+  price: (n) => n.sysConfig?.show_price === false ? null : monthly(n),
 }
 
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" })
@@ -50,6 +64,7 @@ export function sortNodes(nodes: Node[], key: SortKey, ping?: ReadonlyMap<string
   const rank =
     key === "ping"
       ? (n: Node) => {
+          if (!n.online) return null
           const ms = ping?.get(n.id)
           if (ms === undefined || ms === null) return null
           return Number.isFinite(ms) ? -ms : -1e9

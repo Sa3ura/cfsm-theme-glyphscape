@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { Node } from './api'
 import type { MappedHistory } from './cfsmAdapter'
-import { addSample, isLiveRange, liveSample, withLive, type LiveSample } from './liveHistory'
+import { reporting, withGaps } from './format'
+import { addSample, isLiveRange, liveSample, reportingTimes, withLive, type LiveSample } from './liveHistory'
 
 const TEN_MIN = 0.167
 
@@ -100,6 +101,118 @@ describe('addSample', () => {
 })
 
 describe('withLive', () => {
+  it.each([2, 30, 60])('keeps resource breaks aligned with uptime as a %ss recovery bucket fills', (step) => {
+    const samples = Array.from({ length: 1600 }, (_, i) => sample((i + 1) * 1000))
+    for (const silence of [290, 300, 301]) {
+      const resumed = 1100 + silence
+      for (const end of [resumed, resumed + 1, 1440, 1600]) {
+        const raw = samples.slice(0, end).filter((s) => s.ts <= 1_100_000 || s.ts >= resumed * 1000)
+        const out = withLive(history([0], step), raw, TEN_MIN, false)
+        const spacing = { floor: step * 1000, least: 300_000, joined: out.reportJoinedAt }
+        const rows = out.metrics.map((m) => ({ ts: m.ts * 1000, cpu: m.cpu }))
+        const gaps = withGaps(rows, spacing, out.reports).filter((row) => !('cpu' in row))
+        const shown = reporting(reportingTimes(out), [(end - 600) * 1000, end * 1000], 60, spacing)!
+        expect(gaps).toEqual(silence > 300 ? [{ ts: 1_100_000 + silence * 500 }] : [])
+        expect(shown.up === 1).toBe(silence <= 300)
+      }
+    }
+  })
+
+  it.each([2, 30, 60])('uses real recovery times for uptime at a %ss drawing step', (step) => {
+    const samples = Array.from({ length: 1800 }, (_, i) => sample((i + 1) * 1000))
+    for (const resumed of [1390, 1401]) {
+      const reports = samples.filter((s) => s.ts <= 1_100_000 || s.ts >= resumed * 1000)
+      const out = withLive(history([0], step), reports, TEN_MIN, false)
+      const times = reportingTimes(out)
+      expect(times.slice(0, 2)).toEqual([1_100_000, resumed * 1000])
+      const options = { floor: step * 1000, least: 300_000 }
+      const range: [number, number] = [1_200_000, 1_800_000]
+      const raw = reporting(reports.map((s) => s.ts), range, 60, options)!
+      const shown = reporting(times, range, 60, options)!
+      expect(shown).toEqual(raw)
+      expect(shown.up === 1).toBe(resumed === 1390)
+    }
+  })
+
+  it.each(['live', 'history'])('counts an outage that starts before the visible window (%s anchor)', (source) => {
+    const h = history(source === 'live' ? [0] : [1098, 1100], 2)
+    const samples = Array.from({ length: 1800 }, (_, i) => sample((i + 1) * 1000))
+      .filter((s) => (source === 'live' && s.ts <= 1_100_000) || s.ts >= 1_600_000)
+    const out = withLive(h, samples, TEN_MIN, false)
+    expect(out.metrics[0].ts).toBe(1600)
+    expect(reportingTimes(out)[0]).toBe(1_100_000)
+    const availability = reporting(reportingTimes(out), [1_200_000, 1_800_000], 60, { floor: 2000, least: 300_000 })!
+    expect(availability.up).toBeCloseTo(0.335, 6)
+    expect(availability.slices.reduce((sum, s) => sum + s.up, 0) / 60).toBeCloseTo(availability.up, 6)
+  })
+
+  it('does not invent pre-window reports for a new node', () => {
+    const samples = Array.from({ length: 201 }, (_, i) => sample((1600 + i) * 1000))
+    const out = withLive(history([], 2), samples, TEN_MIN, false)
+    expect(reportingTimes(out)[0]).toBe(1_600_000)
+    expect(reporting(reportingTimes(out), [1_200_000, 1_800_000], 60, { floor: 2000, least: 300_000 })!.up).toBe(1)
+  })
+
+  it('clips an offline first bucket before computing means, peaks and loss', () => {
+    const samples = Array.from({ length: 600 }, (_, i) => sample((i + 1) * 1000, {
+      net_rx: i === 240 ? 1e9 : 12,
+      net_tx: i < 299 ? 1e9 : 0,
+      cpu: i < 299 ? 100 : 5,
+      probes: [{ id: 1, name: 'CT', latency: 20, loss: i < 299 ? 100 : 0 }],
+    }))
+    const out = withLive(history([0], 60), samples, TEN_MIN, true, 300)
+    const visible = out.metrics.filter((m) => m.ts >= 300)
+    expect(visible[0]).toMatchObject({ ts: 300, net_rx: 12, net_rx_max: 12, net_tx: 0, net_tx_max: 0, cpu: 5 })
+    expect(Math.max(...visible.map((m) => m.net_rx_max!))).toBe(12)
+    expect(out.loss).toEqual({ 1: 0 })
+    expect(out.metrics.at(-1)?.ts).toBe(600)
+    expect(withLive(history([0], 60), samples, TEN_MIN, false, 720).metrics.every((m) => m.ts < 720)).toBe(true)
+  })
+
+  it('bounds one hour of pushes to the selected ten minutes plus a drawing point', () => {
+    const samples = Array.from({ length: 3600 }, (_, i) => {
+      const ts = i + 1
+      return sample(ts * 1000, {
+        net_rx: ts < 3000 ? 1e9 : 209,
+        probes: Array.from({ length: 8 }, (_, n) => ({
+          id: n + 1, name: String(n), latency: 30, loss: ts < 3000 ? 100 : 0,
+        })),
+      })
+    })
+    const out = withLive(history([0], 2), samples, TEN_MIN)
+    expect(out.metrics).toHaveLength(302)
+    expect(out.metrics[0].ts).toBe(2999)
+    expect(out.metrics[1]).toMatchObject({ ts: 3000, net_rx: 209, net_rx_max: 209 })
+    expect(out.ping).toHaveLength(302 * 8)
+    expect(Object.values(out.loss!)).toEqual(Array(8).fill(0))
+    const resources = withLive(history([0], 2), samples, TEN_MIN, false)
+    expect(resources.metrics).toEqual(out.metrics)
+    expect(resources.ping).toEqual([])
+    expect(withLive(history([0], 2), samples, 1).metrics).toHaveLength(1801)
+  })
+
+  it('excludes a historical drawing point from loss, even when a probe disappears', () => {
+    const h = history([100, 110], 10, {
+      ping: [{ task_id: 1, ts: 100, latency: null, loss: 100 }, { task_id: 2, ts: 100, latency: null, loss: 100 },
+        { task_id: 1, ts: 110, latency: 42 }],
+      loss: { 1: 50, 2: 100 },
+    })
+    const out = withLive(h, [sample(705_000)], TEN_MIN)
+    expect(out.metrics[0].ts).toBe(100)
+    expect(out.loss).toEqual({ 1: 0 })
+  })
+
+  it('averages and peaks each direction independently, preserving zero and missing rates', () => {
+    const out = withLive(history([100]), [
+      sample(101_000, { net_rx: 0, net_tx: undefined }),
+      sample(102_000, { net_rx: undefined, net_tx: undefined }),
+      sample(105_000, { net_rx: 40, net_tx: undefined }),
+      sample(112_000, { net_rx: undefined, net_tx: 0 }),
+    ], TEN_MIN)
+    expect(out.metrics.slice(1).map((r) => [r.net_rx, r.net_rx_max, r.net_tx, r.net_tx_max]))
+      .toEqual([[20, 40, undefined, undefined], [undefined, undefined, 0, 0]])
+  })
+
   it('hands back the history itself when no sample is newer', () => {
     const h = history([100, 110, 120])
     expect(withLive(h, [sample(120_000), sample(119_000)], TEN_MIN)).toBe(h)
@@ -116,6 +229,7 @@ describe('withLive', () => {
       [126, 20, 200, 7],
       [131, 50, 100, 9],
     ])
+    expect(out.metrics.slice(3).map((m) => [m.net_rx_max, m.net_tx_max])).toEqual([[300, 50], [100, 50]])
     // A bucket's probes are its last sample's: the first bucket's had none.
     expect(out.ping.slice(3)).toEqual([{ task_id: 1, ts: 131, latency: null, loss: 100 }])
     expect(h.metrics).toHaveLength(3)
@@ -181,6 +295,15 @@ describe('withLive', () => {
     expect(withLive(h, [sample(250_000), sample(260_000)], 1).joined).toEqual([150, 260])
     // A hole no longer than a step needs no joining.
     expect(withLive(h, [sample(200_000)], 1).joined).toBeUndefined()
+  })
+
+  it('joins the first live report across a cached snapshot even as its bucket fills', () => {
+    const out = withLive(history([0, 30, 60], 30), [sample(160_000), sample(175_000)], 1)
+    const rows = out.metrics.map((m) => ({ ts: m.ts * 1000 }))
+    const spacing = { floor: 30_000, joined: out.reportJoinedAt }
+    expect(out.reportJoinedAt).toBe(160_000)
+    expect(withGaps(rows, spacing, out.reports)).toEqual(rows)
+    expect(reporting(reportingTimes(out), [0, 175_000], 8, spacing)?.up).toBe(1)
   })
 
   it('leaves a gap the page heard, or one longer than the cache', () => {

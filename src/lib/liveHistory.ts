@@ -15,6 +15,9 @@ export const LIVE_MAX_HOURS = 1
 /** Whether `hours` is a range the live push carries on. */
 export const isLiveRange = (hours: number) => hours <= LIVE_MAX_HOURS
 
+/** The API encodes ten minutes as 0.167 hours. The plot still spans exactly 600 seconds. */
+export const historySeconds = (hours: number) => hours === 0.167 ? 600 : hours * 3600
+
 /**
  * Samples kept: the longest live range and a margin, for a history read a while
  * ago. About four thousand at one a second.
@@ -31,8 +34,8 @@ export type LiveSample = {
   mem_used: number
   swap_used: number
   disk_used: number
-  net_rx: number
-  net_tx: number
+  net_rx?: number
+  net_tx?: number
   tcp: number
   udp: number
   procs: number
@@ -121,10 +124,33 @@ const HISTORY_CACHE_S = 120
  * live point's (seconds) where the hole between them is the hub's cache rather
  * than the node going quiet: drawn on across, and counted as reporting.
  */
-export type LiveHistory = MappedHistory & { joined?: [number, number] }
+export type LiveHistory = MappedHistory & {
+  joined?: [number, number]
+  /** Raw report times (ms) for uptime and chart breaks, independent of bucket ends. */
+  reports?: number[]
+  reportJoinedAt?: number
+}
+
+export function reportingTimes(data: LiveHistory): number[] {
+  return data.reports ?? data.metrics.map((row) => row.ts * 1000)
+}
 
 type Metric = MappedHistory['metrics'][number]
 type Ping = MappedHistory['ping'][number]
+
+function bucketRate(bucket: LiveSample[], key: 'net_rx' | 'net_tx') {
+  let total = 0
+  let count = 0
+  let peak = 0
+  for (const sample of bucket) {
+    const rate = sample[key]
+    if (rate === undefined) continue
+    total += rate
+    count++
+    peak = Math.max(peak, rate)
+  }
+  return { mean: count ? total / count : undefined, peak: count ? peak : undefined }
+}
 
 /**
  * `history` carried on by the live samples taken since its last row, and cut to
@@ -144,18 +170,38 @@ type Ping = MappedHistory['ping'][number]
  * listening through, is `joined`; one it heard as silence, or a longer one --
  * the node came back as the page opened -- stays a gap.
  */
-export function withLive(history: MappedHistory, samples: LiveSample[], hours: number): LiveHistory {
+export function withLive(history: MappedHistory, samples: LiveSample[], hours: number, includePing = true, offlineSeconds = 0): LiveHistory {
   const step = history.step ?? 60
   const anchor = history.metrics.length ? history.metrics[history.metrics.length - 1].ts : undefined
-  const fresh = anchor === undefined ? samples : samples.filter((s) => Math.floor(s.ts / 1000) > anchor)
-  if (!fresh.length) return history
+  const lastSample = samples[samples.length - 1]
+  if (!lastSample) return history
+  const end = Math.floor(lastSample.ts / 1000)
+  if (anchor !== undefined && end <= anchor) return history
+  // Move the boundary before averaging. An offline node's chart ends after its
+  // last sample, so the first visible bucket may now include only its last row.
+  const from = end + offlineSeconds - historySeconds(hours)
 
   // On whole seconds, as the points are placed: a bucket edge within a second
   // would put two points at one time.
-  const origin = anchor ?? Math.floor(fresh[0].ts / 1000) - step
+  // Keep the original grid as the window slides. Only aggregate visible
+  // samples, so a spike just before the boundary cannot enter the first mean.
+  const origin = anchor ?? Math.floor(samples[0].ts / 1000) - step
+  let start = samples.length - 1
+  while (start > 0) {
+    const ts = Math.floor(samples[start - 1].ts / 1000)
+    if (ts < from || (anchor !== undefined && ts <= anchor)) break
+    start--
+  }
   const buckets: LiveSample[][] = []
+  // At most one point before the window for drawing through the left edge.
+  const previous = start > 0 ? samples[start - 1] : undefined
+  const previousTs = previous && Math.floor(previous.ts / 1000)
+  if (previous && previousTs !== undefined && previousTs >= from - step && previousTs > (anchor ?? -Infinity)) {
+    buckets.push([previous])
+  }
   let at = -1
-  for (const s of fresh) {
+  for (let i = start; i < samples.length; i++) {
+    const s = samples[i]
     const k = Math.ceil((Math.floor(s.ts / 1000) - origin) / step)
     if (k !== at) {
       buckets.push([])
@@ -167,7 +213,6 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
   const known = history.metrics
   const withSwap = !known.length || known.some((r) => r.swap_used !== undefined)
   const withCounts = !known.length || known.some((r) => r.tcp !== undefined || r.procs !== undefined)
-  const mean = (b: LiveSample[], pick: (s: LiveSample) => number) => b.reduce((sum, s) => sum + pick(s), 0) / b.length
 
   const metrics: Metric[] = []
   const ping: Ping[] = []
@@ -175,16 +220,21 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
   for (const b of buckets) {
     const last = b[b.length - 1]
     const ts = Math.floor(last.ts / 1000)
+    const rx = bucketRate(b, 'net_rx')
+    const tx = bucketRate(b, 'net_tx')
     metrics.push({
       ts,
-      cpu: mean(b, (s) => s.cpu),
+      cpu: b.reduce((sum, s) => sum + s.cpu, 0) / b.length,
       mem_used: last.mem_used,
       disk_used: last.disk_used,
-      net_rx: mean(b, (s) => s.net_rx),
-      net_tx: mean(b, (s) => s.net_tx),
+      net_rx: rx.mean,
+      net_tx: tx.mean,
+      net_rx_max: rx.peak,
+      net_tx_max: tx.peak,
       ...(withSwap ? { swap_used: last.swap_used } : {}),
       ...(withCounts ? { tcp: last.tcp, udp: last.udp, procs: last.procs } : {}),
     })
+    if (!includePing) continue
     for (const p of last.probes) {
       probes[p.id] = p.name
       ping.push({ task_id: p.id, ts, latency: p.latency, loss: p.loss > 0 ? p.loss : undefined })
@@ -195,32 +245,51 @@ export function withLive(history: MappedHistory, samples: LiveSample[], hours: n
   const joined: [number, number] | undefined =
     anchor !== undefined &&
     // The page heard nothing up to the last row: it was not yet listening.
-    fresh[0] === samples[0] &&
+    start === 0 &&
     first - anchor > step &&
     first - anchor <= HISTORY_CACHE_S + 2 * step
       ? [anchor, first]
       : undefined
 
-  const end = metrics[metrics.length - 1].ts
-  // A row before the range as well, so the lines run on to the plot's left edge.
-  const from = end - hours * 3600 - step
-  const kept = [...history.ping.filter((p) => p.ts >= from), ...ping]
+  let edge = from
+  let priorReport = previousTs !== undefined && previousTs > (anchor ?? -Infinity) ? previousTs : undefined
+  if (first >= from) {
+    for (const row of known) {
+      if (row.ts >= from) break
+      priorReport = Math.max(priorReport ?? -Infinity, row.ts)
+      if (row.ts >= from - step) edge = row.ts
+    }
+  }
+  // Keep one real predecessor across the left boundary, even across a long
+  // outage. Within the window use the actual report times, not bucket ends.
+  const reports: number[] = []
+  if (priorReport !== undefined) reports.push(priorReport * 1000)
+  for (const row of known) {
+    if (row.ts >= from) reports.push(row.ts * 1000)
+  }
+  for (let i = start; i < samples.length; i++) {
+    const ts = Math.floor(samples[i].ts / 1000) * 1000
+    if (ts !== reports.at(-1)) reports.push(ts)
+  }
+  const kept = includePing ? [...history.ping.filter((p) => p.ts >= edge), ...ping] : []
   // Each probe's loss over the points drawn, as `mapHistoryToGlyphscape` takes it
   // over the rows read: a point without one lost nothing.
   const sums: Record<string, [number, number]> = {}
   for (const p of kept) {
+    if (p.ts < from) continue
     const sum = (sums[p.task_id] ??= [0, 0])
     sum[0] += p.loss ?? 0
     sum[1]++
   }
-  const loss = { ...history.loss }
+  const loss: Record<string, number> = {}
   for (const [id, [total, n]] of Object.entries(sums)) loss[id] = total / n
   return {
     ...history,
-    metrics: [...known.filter((r) => r.ts >= from), ...metrics],
+    metrics: [...known.filter((r) => r.ts >= edge), ...metrics],
     ping: kept,
     loss,
     probes,
-    ...(joined ? { joined } : {}),
+    reports,
+    ...(joined ? { joined, reportJoinedAt: Math.floor(samples[start].ts / 1000) * 1000 } : {}),
   }
 }
