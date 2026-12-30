@@ -1,5 +1,6 @@
-import { Component, lazy, Suspense, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
+import { Component, lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react"
 
+import { chunk, persist } from "@/lib/chunk"
 import { Flag } from "@/components/Flag"
 import type { Marker } from "@/components/Globe"
 import type { Node } from "@/lib/api"
@@ -7,19 +8,39 @@ import { countryName, placeOf } from "@/lib/countries"
 import { cn } from "@/lib/utils"
 import { t } from "@/lib/i18n"
 
-// Start the import inside React so a rejected chunk is caught by GlobeBoundary.
-const Globe = lazy(() => import("@/components/Globe").then((m) => ({ default: m.Globe })))
+const globe = chunk(() => import("@/components/Globe").then((m) => m.Globe))
+const LazyGlobe = lazy(() => globe.load().then((Globe) => ({ default: Globe })))
+
 const GLOBE_BOX = "mx-auto aspect-square w-full max-w-[9.5rem] sm:max-w-[17rem] lg:max-w-[19rem]"
 
-class GlobeBoundary extends Component<{ children: ReactNode }> {
+class GlobeBoundary extends Component<React.ComponentProps<typeof LazyGlobe>> {
   state = { failed: false }
 
   static getDerivedStateFromError() {
     return { failed: true }
   }
 
+  private stop?: () => void
+
+  componentDidCatch() {
+    // A rendering failure stays isolated. Only a missing module can be retried.
+    if (!globe.ready()) {
+      this.stop = persist(globe, () => this.setState({ failed: false }), true)
+    }
+  }
+
+  componentWillUnmount() {
+    this.stop?.()
+  }
+
   render() {
-    return this.state.failed ? null : this.props.children
+    if (this.state.failed) return null
+    const Globe = globe.ready() ?? LazyGlobe
+    return (
+      <Suspense fallback={<div className={GLOBE_BOX} aria-hidden />}>
+        <Globe {...this.props} />
+      </Suspense>
+    )
   }
 }
 
@@ -87,11 +108,7 @@ export function Regions({ nodes, selected, onPick }: {
 
   return (
     <div data-pond-avoid="" data-sky-ignore="" className="flex min-w-0 flex-col items-center gap-1 sm:gap-4 lg:w-[28.5rem]">
-      <GlobeBoundary>
-        <Suspense fallback={<div className={GLOBE_BOX} aria-hidden />}>
-          <Globe markers={markers} selected={selected} onPick={onPick} />
-        </Suspense>
-      </GlobeBoundary>
+      <GlobeBoundary markers={markers} selected={selected} onPick={onPick} />
       {regions.length > 0 && (
         // Below sm, one row that scrolls sideways (bleeding to the screen's
         // edges, so a chip cut off there says there are more), rather than

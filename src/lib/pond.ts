@@ -1,3 +1,6 @@
+import { arrive } from "@/lib/arrive"
+import { BEAT_FPS, cancelFrame, requestBeat } from "@/lib/beat"
+import { chunk, persist } from "@/lib/chunk"
 import type { Box, PondInstance } from "@/vendor/ascii-pond/pond.js"
 
 /**
@@ -9,25 +12,48 @@ let instance: PondInstance | null = null
 
 const root = document.documentElement
 
-/**
- * How often the character scenes, the pond and the realm, are drawn: 30 frames
- * a second rather than the display's 60 or 120. Their fish and ghosts drift
- * slowly enough that 30 reads as smooth, and at full rate the realm alone kept
- * the main thread busy nearly all the time, slowing the globe and the live
- * figures beside it on a phone. The globe keeps the full rate.
- */
-export const SCENE_FPS = 30
+export const SCENE_FPS = BEAT_FPS
 
-const COARSE = matchMedia("(pointer: coarse), (max-width: 639px)")
+const COARSE = matchMedia("(pointer: coarse), (max-width: 39.9375rem)")
 
 /**
  * The pixel density the character scenes are drawn at: 1x on a phone (a
  * finger for a pointer, or a narrow window), where the pond's canvas was
  * otherwise 780 by 2071 pixels, four times the work for glyphs that are
- * decoration behind the text. Read on each resize, so a window that narrows
- * drops to it too.
+ * decoration behind the text. And 1x without a graphics card, where each frame
+ * is painted and copied pixel by pixel by the processor. Read on each resize, so
+ * a window that narrows drops to it too.
  */
-export const sceneDpr = () => (COARSE.matches ? 1 : 2)
+export const sceneDpr = () => (COARSE.matches || cardless ? 1 : 2)
+
+const CARDLESS_KEY = "glyphscape:cardless"
+let cardless = (() => {
+  try {
+    return localStorage.getItem(CARDLESS_KEY) === "1"
+  } catch {
+    return false
+  }
+})()
+
+/** Whether the last look found no graphics card: the globe then draws fewer dots. */
+export const isCardless = () => cardless
+
+/**
+ * What the realm has found out about the graphics card (lib/realm.ts), kept for
+ * the next visit: looking takes long enough that the pond does not do it itself.
+ * Returns whether that is news.
+ */
+export function setCardless(value: boolean): boolean {
+  if (value === cardless) return false
+  cardless = value
+  try {
+    if (value) localStorage.setItem(CARDLESS_KEY, "1")
+    else localStorage.removeItem(CARDLESS_KEY)
+  } catch {
+    // Then it is found out again on the next visit.
+  }
+  return true
+}
 
 /**
  * How long text changes in the head of the page wait to be measured after the
@@ -63,6 +89,10 @@ export function followLayout(host: Element, measure: () => void): () => void {
   let missed = false
   const run = () => {
     frame = 0
+    if (!inView) {
+      missed = true
+      return
+    }
     last = performance.now()
     measure()
   }
@@ -70,6 +100,10 @@ export function followLayout(host: Element, measure: () => void): () => void {
     if (!inView) {
       missed = true
       return
+    }
+    if (timer) {
+      clearTimeout(timer)
+      timer = 0
     }
     if (!frame) frame = requestAnimationFrame(run)
   }
@@ -88,7 +122,13 @@ export function followLayout(host: Element, measure: () => void): () => void {
   }
   const sized = new ResizeObserver(soon)
   sized.observe(host)
-  const changed = new MutationObserver(later)
+  const changed = new MutationObserver((records) => {
+    // Route changes can replace an entire header while keeping its size.
+    // Measure those immediately, while continuing to throttle rolling digits.
+    if (records.some(({ type, target }) => type === "childList" &&
+      !(target instanceof Element && target.closest("[data-roll]")))) soon()
+    else later()
+  })
   changed.observe(host, { childList: true, subtree: true, characterData: true })
   const seen =
     typeof IntersectionObserver === "undefined"
@@ -118,14 +158,9 @@ export function followLayout(host: Element, measure: () => void): () => void {
   }
 }
 
-// One request for the engine, shared by the idle prefetch, the scene menu and
-// the pond itself. Let go of if it fails, so a later attempt tries again.
-let engine: Promise<typeof import("@/vendor/ascii-pond/pond.js")> | null = null
-const loadEngine = () =>
-  (engine ??= import("@/vendor/ascii-pond/pond.js").catch((e: unknown) => {
-    engine = null
-    throw e
-  }))
+type PondModule = typeof import("@/vendor/ascii-pond/pond.js")
+const engine = chunk<PondModule>(() => import("@/vendor/ascii-pond/pond.js"))
+export const loadPondEngine = engine.load
 
 /**
  * Fetches the pond's engine ahead of need: on idle after the page has loaded,
@@ -133,7 +168,18 @@ const loadEngine = () =>
  * network. A failure here is left for the real start to report.
  */
 export function preloadPond() {
-  loadEngine().catch(() => {})
+  engine.preload()
+}
+
+/**
+ * Synchronously resizes, re-measures and repaints the live pond canvas so a
+ * route or scene view transition captures the exact new size with zero flash.
+ */
+export function syncPond() {
+  if (!instance) return
+  instance.resize()
+  instance.measure()
+  instance.renderer.render(instance.pond)
 }
 
 /**
@@ -170,7 +216,7 @@ export function setPondTheme(dark: boolean, duration = 0) {
  * by the pond itself, in its own glyphs, so they lap round the fish.
  */
 export function stir(at: { x: number; y: number }) {
-  if (!instance) return
+  if (!instance || matchMedia("(prefers-reduced-motion: reduce)").matches) return
   const { pond, canvas } = instance
   const box = canvas.getBoundingClientRect()
   const x = at.x - box.left, y = at.y - box.top
@@ -223,10 +269,9 @@ export type Fish = "auto" | "few" | "many"
  * figures.
  */
 export function startPond(canvas: HTMLCanvasElement, { feed, fish }: { feed: boolean; fish: Fish }): () => void {
-  let stopped = false
   let stop = () => {}
-  void loadEngine().then(({ mount }) => {
-    if (stopped) return
+  const late = !engine.ready()
+  const cancelLoad = persist(engine, ({ mount }) => {
     const started = mount(canvas, {
       // The page decides, through setPondTheme; the pond does not follow the
       // system on its own.
@@ -237,7 +282,8 @@ export function startPond(canvas: HTMLCanvasElement, { feed, fish }: { feed: boo
       feed,
       // A click on anything that answers a click is not a throw of food.
       ignore: 'a, button, input, textarea, select, label, [role="button"], [data-slot="card"], [data-pond-ignore]',
-      fps: SCENE_FPS,
+      requestFrame: requestBeat,
+      cancelFrame,
       maxDpr: sceneDpr,
       // Measured from followLayout below instead of on every scroll and every
       // thirtieth frame.
@@ -246,6 +292,7 @@ export function startPond(canvas: HTMLCanvasElement, { feed, fish }: { feed: boo
     const dim = started.renderer.setDimBoxes.bind(started.renderer)
     started.renderer.setDimBoxes = (boxes) => dim([...boxes, ...dimBoxes(canvas)])
     started.measure()
+    started.renderer.render(started.pond)
     instance = started
     const unfollow = canvas.parentElement ? followLayout(canvas.parentElement, () => started.measure()) : () => {}
     stop = () => {
@@ -253,9 +300,10 @@ export function startPond(canvas: HTMLCanvasElement, { feed, fish }: { feed: boo
       unfollow()
       started.destroy()
     }
+    if (late) arrive(canvas)
   })
   return () => {
-    stopped = true
+    cancelLoad()
     stop()
   }
 }

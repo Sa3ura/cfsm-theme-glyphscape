@@ -4,6 +4,7 @@ import { InIcon, OutIcon } from "@/components/icons"
 import { daysLeft, deployed, showsTraffic } from "@/components/NodeCard"
 import { Regions } from "@/components/Regions"
 import { evenGrain, SPEED_WINDOW, throughput, type Node } from "@/lib/api"
+import { cancelFrame, requestBeat } from "@/lib/beat"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
 import { bytes, money, pair, pct, percent, rate } from "@/lib/format"
 import { t, tk } from "@/lib/i18n"
@@ -15,8 +16,9 @@ function useRoll(target: number, ms = 550): number {
   const now = useRef(target)
   const still = STILL.matches || document.hidden
   useEffect(() => {
-    if (still) {
+    if (still || target === now.current) {
       now.current = target
+      setShown(target)
       return
     }
     const from = now.current
@@ -28,14 +30,14 @@ function useRoll(target: number, ms = 550): number {
         setShown(target)
         return
       }
-      const k = Math.min(1, (t - start) / ms)
+      const k = Math.min(1, Math.max(0, (t - start) / ms))
       const value = from + (target - from) * (1 - (1 - k) ** 3)
       now.current = value
       setShown(value)
-      if (k < 1) frame = requestAnimationFrame(step)
+      if (k < 1) frame = requestBeat(step)
     }
-    frame = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(frame)
+    frame = requestBeat(step)
+    return () => cancelFrame(frame)
   }, [target, ms, still])
   return still ? target : shown
 }
@@ -47,7 +49,7 @@ function RollingFigure({ value, format, className }: { value: number; format: (n
 function Figure({ text, className }: { text: string; className?: string }) {
   const at = text.lastIndexOf(" ")
   return (
-    <span className={cn("tnum whitespace-nowrap", className)}>
+    <span data-roll="" className={cn("tnum whitespace-nowrap", className)}>
       {at < 0 ? text : text.slice(0, at)}
       {at >= 0 && <span className="ml-1 text-[0.5em] font-normal text-muted-foreground">{text.slice(at + 1)}</span>}
     </span>
@@ -367,8 +369,9 @@ export function Hero({ nodes, scope, region, onRegion, onOpen, summary, globe, c
   if (!summary && !showGlobe) return <div className="h-24" />
   return (
     <section
+      data-scene-overview=""
       className={cn(
-        "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-3 px-4 pt-4 pb-8 max-sm:pt-2 max-sm:pb-4 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:sm:pb-20 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-28",
+        "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-3 px-4 pt-4 pb-8 max-sm:pt-2 max-sm:pb-4 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:pb-16 [.tall-scene_&]:min-[30rem]:pb-20 [.tall-scene_&]:sm:pb-28 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-32",
         summary && showGlobe && "lg:grid-cols-[minmax(0,1fr)_auto]",
       )}
     >

@@ -6,10 +6,16 @@
  * page changes (lib/pond.ts, followLayout).
  */
 
-import { followLayout, SCENE_FPS, sceneDpr } from "@/lib/pond"
+import { arrive } from "@/lib/arrive"
+import { cancelFrame, requestBeat } from "@/lib/beat"
+import { chunk, persist } from "@/lib/chunk"
+import { graveSize, steady } from "@/lib/graves"
+import { followLayout, SCENE_FPS, sceneDpr, setCardless } from "@/lib/pond"
 import type { Sky } from "@/vendor/ascii-ghost/scene.js"
 
 let sky: Sky | null = null
+// Mounted in this very task: measured and painted already, so a sync has nothing to add.
+let fresh = false
 
 const root = document.documentElement
 
@@ -22,86 +28,212 @@ export function setRealmTheme(dark: boolean, duration = 0) {
 }
 
 // One request for the engine, shared by the idle prefetch, the scene menu and
-// the realm itself. Let go of if it fails, so a later attempt tries again.
-let engine: Promise<typeof import("@/vendor/ascii-ghost/scene.js")> | null = null
-const loadEngine = () =>
-  (engine ??= import("@/vendor/ascii-ghost/scene.js").catch((e: unknown) => {
-    engine = null
-    throw e
-  }))
+// the realm itself. Keeping the resolved module lets a scene switch mount
+// synchronously in a layout effect before a view transition captures its frame.
+type RealmModule = typeof import("@/vendor/ascii-ghost/scene.js")
+const engine = chunk<RealmModule>(() => import("@/vendor/ascii-ghost/scene.js"))
+export const loadRealmEngine = engine.load
 
 let warmed = false
 
+/** By when the scene has looked for a graphics card: 1.2 s after its start, on idle, half a second at most. */
+const CARD_KNOWN = 2500
+
+/** How far down the head of the page the last of its text ends, in px. */
+function textEnd() {
+  const head = document.querySelector(".scene-band")
+  if (!head) return 0
+  const ends = [...head.querySelectorAll("[data-sky-dim]")].map(
+    (el) => el.getBoundingClientRect().bottom - parseFloat(getComputedStyle(el).paddingBottom),
+  )
+  return Math.max(...ends, 0) - head.getBoundingClientRect().top
+}
+
 /**
- * Draws every glyph the realm uses, once, in the font and at the size it will
- * draw them, on a scratch canvas, so the browser has looked the font up and
- * rasterised the glyphs before the first switch to the ghosts rather than in
- * its first frame. Measured on the first switch at 1440: that frame went from
- * 166 ms to 105 ms. The font and the size follow scene.js's `font()` and
- * `layout()` (cell width W/165, clamped to 6-10 px; height 1.35 times it; the
- * font 0.8 of the height); if they drift apart this only warms the wrong size.
+ * How far to the right the words at the head of a node's page go, with the edge of
+ * a badge round them: the boxes they stand in go all the way. 0 on another page.
  */
-function warmGlyphs() {
-  if (warmed) return
+function wordsEnd() {
+  const head = document.querySelector("[data-frame=node]")
+  if (!head) return 0
+  const words = document.createTreeWalker(head, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  let right = 0
+  while (words.nextNode()) {
+    range.selectNodeContents(words.currentNode)
+    right = Math.max(right, range.getBoundingClientRect().right)
+  }
+  return right + 12
+}
+
+/**
+ * Whether the large tree stands clear of the overview's figures: beside the
+ * globe it does. Where they go all the way across, as with the globe turned off
+ * or, on a narrow window, under the list, its branches ran through their names.
+ * On a node's page, from 1024 px and with a name that ends short of it.
+ */
+function treeFits() {
+  const head = document.querySelector(".scene-band")
+  const figures = document.querySelector("[data-scene-overview] > [data-sky-dim]")
+  const node = document.querySelector("[data-frame=node]")
+  if (!head || (!figures && (!node || !matchMedia("(min-width: 64rem)").matches))) return false
+  // Its trunk is at nine tenths of a head wider than it is tall, as every one is that
+  // has the room, and its branches reach left of that by up to 0.577 of the shorter
+  // side (12 000 000 runs: 1 000 000 seeds across 12 shapes).
+  const { left, width, height } = head.getBoundingClientRect()
+  const text = figures?.getBoundingClientRect().right ?? wordsEnd()
+  return text - left < width * 0.9 - Math.min(width, height) * 0.58
+}
+
+const PHONE = matchMedia("(max-width: 39.9375rem)")
+const graves = steady()
+const tree = steady()
+/**
+ * What the scene stands behind, for `steady`: the route, a node's name, or the overview
+ * with its globe or without, its figures in or not yet; and how far down that starts, which a notice moves.
+ */
+function page() {
+  const section = document.querySelector<HTMLElement>(".scene-band [data-scene-overview], .scene-band [data-frame=node]")
+  // The list and every node share a pathname. Tabs on the same node share geometry.
+  // Keep the loading placeholder separate so it cannot suppress the tree after mount.
+  if (!section) return "loading"
+  const route = section.hasAttribute("data-scene-overview") ? "list" : location.hash.split("?")[0]
+  return [route, section.querySelector("h1")?.textContent, !!section.querySelector("[data-sky-ignore]"), section.offsetTop].join("|")
+}
+
+/** What the realm is started with, on the page and to warm it. */
+const options = () => ({
+  theme: root.classList.contains("dark") ? "dark" : "light",
+  leftTree: false,
+  rightTree: () => tree(root.clientWidth, page(), +treeFits()) > 0,
+  // Beneath the text, wherever they fall: at the size upstream draws them a
+  // cross ran into the amounts. And no more ground under a long notice, which
+  // makes the head taller but not the space below the text; on a phone, less of
+  // it for the graves to have the room.
+  graves: (horizon, side) => graves(root.clientWidth, page(), graveSize(horizon - textEnd(), side)),
+  get maxGround() {
+    return PHONE.matches ? 28 : 60
+  },
+  fps: SCENE_FPS,
+  requestFrame: requestBeat,
+  cancelFrame,
+  maxDpr: sceneDpr,
+} satisfies Parameters<RealmModule["mount"]>[1])
+
+/**
+ * Draws the realm itself, twice, on a canvas nobody sees, so the
+ * first switch to the ghosts meets nothing for the first time: not the font and
+ * its glyphs, and not the ways of drawing the scene uses, for each of which the
+ * graphics card first compiles a program -- 150 ms and more, all of it in the
+ * first frames of the switch. As wide as the page, for the glyphs' size goes by
+ * the width, and as tall as its head: the tree and the ground of a lower one were
+ * small enough to be filled another way than in the scene. Not needed where the
+ * realm is on the page already.
+ */
+function warmRealm({ mount }: RealmModule) {
+  if (warmed || sky || document.hidden) return
   warmed = true
-  const width = document.querySelector(".scene-band")?.clientWidth || innerWidth
-  const cw = Math.min(10, Math.max(6, Math.round(width / 165)))
-  const size = Math.round(Math.round(cw * 1.35) * 0.8)
-  const scratch = document.createElement("canvas")
-  scratch.width = scratch.height = 64
-  const ctx = scratch.getContext("2d")
-  if (!ctx) return
-  const scale = Math.min(sceneDpr(), devicePixelRatio || 1)
-  ctx.setTransform(scale, 0, 0, scale, 0, 0)
-  ctx.font = `600 ${size}px "Geist Mono", ui-monospace, Consolas, Menlo, monospace`
-  for (const glyph of " .:-=+*#%@~,'\"") ctx.fillText(glyph, 4, 16)
-  // Reading a pixel back makes the browser draw now, not at the next frame.
-  ctx.getImageData(0, 0, 1, 1)
+  const canvas = document.createElement("canvas")
+  canvas.setAttribute("aria-hidden", "true")
+  const height = document.querySelector<HTMLElement>(".scene-band")?.offsetHeight || 160
+  canvas.style.cssText = `position:absolute;top:0;left:0;width:100%;height:${height}px;opacity:0;pointer-events:none;z-index:-1`
+  document.body.append(canvas)
+  // Painted as it is mounted, with no wraith to be seen yet, and once more a step
+  // on, with their eyes and mouths, which are pictures of their own: some 40 ms
+  // in the first switch without it. No frames after that, the first of which,
+  // with reduced motion, runs four seconds of drifting.
+  let scene: Sky | undefined
+  try {
+    scene = mount(canvas, { ...options(), graves: undefined, rightTree: treeFits, requestFrame: () => 0 })
+    scene.simulate(1 / SCENE_FPS, 1 / SCENE_FPS)
+  } catch (error) {
+    scene?.destroy()
+    canvas.remove()
+    console.warn("Realm preview unavailable", error)
+    return
+  }
+  // A canvas hands its drawing over at the end of the frame, so it stays for that.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      scene?.destroy()
+      canvas.remove()
+    }),
+  )
 }
 
 /**
  * Fetches the realm's engine ahead of need: on idle after the page has loaded,
- * and as the scene menu opens, and warms its glyphs once it is here. Fetched
+ * and as the scene menu opens, and warms it once it is here. Fetched
  * on the click itself, as before, the first switch to the ghosts waited on the
- * network and the parse on top of setting the scene up. A failure here is left
- * for the real start to report.
+ * network and the parse on top of setting the scene up. After a failure here the
+ * real start asks again.
  */
 export function preloadRealm() {
-  loadEngine()
-    .then(() => {
+  loadRealmEngine()
+    .then((engine) => {
       if (warmed) return
-      if (typeof requestIdleCallback === "function") requestIdleCallback(warmGlyphs, { timeout: 2000 })
-      else setTimeout(warmGlyphs, 200)
+      const warm = () => warmRealm(engine)
+      if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 2000 })
+      else setTimeout(warm, 200)
     })
     .catch(() => {})
 }
 
 /**
- * Starts the realm on `canvas`. Returns what stops it. The engine is fetched
- * apart from the page (see preloadRealm): the ghosts can arrive a moment after
- * the figures.
- *
- * Put away by the visitor, it is only hidden: brought back, it carries on where
- * it was. It sizes itself to the canvas and pauses while scrolled out of sight.
+ * Synchronously resizes, re-measures and repaints the live realm canvas so a
+ * route or scene view transition captures the exact new size with zero flash.
+ */
+export function syncRealm() {
+  if (!sky || fresh) return
+  sky.resize()
+  sky.measure()
+  sky.redraw()
+}
+
+/**
+ * Starts the realm on `canvas`. Returns what stops it. Once preloaded, mounts
+ * synchronously so switching scenes never flashes a blank frame.
  */
 export function startRealm(canvas: HTMLCanvasElement): () => void {
-  let stopped = false
   let unfollow = () => {}
-  void loadEngine().then(({ mount }) => {
-    if (stopped) return
-    sky = mount(canvas, {
-      theme: root.classList.contains("dark") ? "dark" : "light",
-      leftTree: false,
-      fps: SCENE_FPS,
-      maxDpr: sceneDpr,
+  let started: Sky | null = null
+  let look: ReturnType<typeof setTimeout> | undefined
+  const init = ({ mount }: RealmModule) => {
+    started = mount(canvas, options())
+    sky = started
+    fresh = true
+    queueMicrotask(() => {
+      fresh = false
     })
-    const started = sky
-    if (canvas.parentElement) unfollow = followLayout(canvas.parentElement, () => started.measure())
-  })
+    const ask = () => {
+      const gpu = started?.stats().gpu
+      // A new size or a font arriving puts its look off: ask again.
+      if (gpu === null) look = setTimeout(ask, CARD_KNOWN)
+      else if (gpu !== undefined && setCardless(!gpu)) started?.resize()
+    }
+    look = setTimeout(ask, CARD_KNOWN)
+    // The globe may go, or the text end elsewhere, and leave the head as tall as
+    // it was. Not while the window is dragged wider, which the scene waits out.
+    let width = canvas.clientWidth
+    if (canvas.parentElement) unfollow = followLayout(canvas.parentElement, () => {
+      if (canvas.clientWidth === width) started?.resize()
+      width = canvas.clientWidth
+      started?.measure()
+    })
+    if (late) arrive(canvas)
+  }
+  // Its engine still on the way, it comes to a page that is up already.
+  let late = false
+  const giveUp = persist(engine, init)
+  late = true
   return () => {
-    stopped = true
+    giveUp()
     unfollow()
-    sky?.destroy()
-    sky = null
+    clearTimeout(look)
+    if (started) {
+      if (sky === started) sky = null
+      started.destroy()
+      started = null
+    }
   }
 }
