@@ -3,6 +3,7 @@ import { useContext } from "react"
 import { PingConfig, TrafficFrame, type OpenNode } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
 import { Flag } from "@/components/Flag"
+import { CARD_GRID } from "@/components/HomeFrame"
 import { SearchIcon, ServerIcon } from "@/components/icons"
 import { billingDay, NodeCard } from "@/components/NodeCard"
 import { NodeTable } from "@/components/NodeTable"
@@ -37,9 +38,13 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
 }) {
   const narrowed = (showGroups && filters.group !== null) || filters.region !== null || filters.query.trim() !== "" || filters.status !== null
   const states = STATUSES.filter(([key]) => counts[key] > 0 || filters.status === key)
+  const groupCounts = new Map<string, number>()
+  if (showGroups && groups.length) {
+    for (const { group } of nodes) if (group) groupCounts.set(group, (groupCounts.get(group) ?? 0) + 1)
+  }
   const tabs = [
     [null, t("全部"), nodes.length] as const,
-    ...groups.map((g) => [g, g, nodes.filter((n) => n.group === g).length] as const),
+    ...groups.map((g) => [g, g, groupCounts.get(g) ?? 0] as const),
     ...(ungrouped && groups.length ? [["", t("未分组"), ungrouped] as const] : []),
   ]
   const shownSort = canSort(shown, effectiveSort, price, ping) ? effectiveSort : "default"
@@ -52,7 +57,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 max-sm:gap-x-2 max-sm:gap-y-2">
-        <h2 className="flex items-baseline gap-2 text-base font-medium">
+        <h2 className="flex min-h-7 items-center gap-2 text-base font-medium max-sm:min-h-9">
           {t("节点")}
           <span className="tnum text-sm font-normal text-muted-foreground">
             {shown.length === nodes.length ? nodes.length : `${shown.length} / ${nodes.length}`}
@@ -157,7 +162,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
       ) : (
         <div
           className={cn(
-            "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
+            CARD_GRID,
             emptyMode === "compact" ? "items-start" : "items-stretch",
           )}
           onPointerEnter={onPrefetch}

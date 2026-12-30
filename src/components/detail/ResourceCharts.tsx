@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState, type PointerEvent } from "react"
 
-import { Skeleton } from "@/components/ui/skeleton"
+import { PanelSkeleton, RESOURCE_GRID } from "@/components/DetailFrame"
 import { axisBytes, bytes, clockFor, mirrored, rate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { axisWidth, CHART_MARGIN, decimalAxis, isDense, keepTogether, Panel, pct, ReadoutLine, timeAxis, unitTick } from "./chart"
@@ -75,25 +75,6 @@ function useReadout(d: Draw, text: (r: Row) => string) {
   return [row ? <ReadoutLine row={row} clock={clock} text={text} /> : null, setRow] as const
 }
 
-// The resource panels' grid, so the placeholder can take its shape.
-export const RESOURCE_GRID = "grid gap-x-10 gap-y-7 lg:grid-cols-2 lg:[&>*:last-child:nth-child(even)]:col-span-2"
-
-/**
- * What stands in for the resource panels on the first load, at their height: an
- * `h-40` bar in place of five panels moved the page by 530px when they arrived.
- * The strip and five panels, each a 20px title row over a 160px chart.
- */
-export function ResourceSkeleton() {
-  return (
-    <div className={RESOURCE_GRID} aria-busy>
-      <Skeleton className="h-[52px] lg:col-span-2" />
-      {Array.from({ length: 5 }, (_, i) => (
-        <Skeleton key={i} className="h-[188px]" />
-      ))}
-    </div>
-  )
-}
-
 type Rows = Row[]
 type Axis = { domain: number[]; ticks: number[] }
 /** `up` is a slice's share of reporting, null for a slice before the node's history begins. */
@@ -160,15 +141,19 @@ function afterIdle(run: () => void): () => void {
  * time, each when the page has gone idle after the last, every panel draws in
  * a frame of its own, and the page can answer a click between them.
  */
-function useStages<T>(value: T, count: number): (T | undefined)[] {
+function useStages<T extends { stage: string }>(value: T, count: number): (T | undefined)[] {
   const [shown, setShown] = useState<(T | undefined)[]>(() => Array(count).fill(undefined))
-  const next = shown.findIndex((v) => v !== value)
+  // Finish a pass even when live updates arrive faster than the idle slots.
+  // Coalesce intervening pushes into the next pass. A range change takes priority.
+  const first = shown[0]
+  const target = first?.stage === value.stage && shown.some((v) => v !== first) ? first : value
+  const next = shown.findIndex((v) => v !== target)
   useEffect(() => {
     if (next < 0) return
     const advance = () =>
       setShown((all) => {
         const copy = [...all]
-        copy[next] = value
+        copy[next] = target
         return copy
       })
     // First chart lands on the very next frame so the top panel never waits on
@@ -178,13 +163,8 @@ function useStages<T>(value: T, count: number): (T | undefined)[] {
       return () => cancelAnimationFrame(id)
     }
     return afterIdle(advance)
-  }, [next, value])
+  }, [next, target])
   return shown
-}
-
-/** What stands in a panel's place for the frames before its first draw: its title row and chart, at their height. */
-function PanelSkeleton() {
-  return <Skeleton className="h-[188px]" />
 }
 
 /**
@@ -452,14 +432,16 @@ export const ResourceCharts = memo(function ResourceCharts({
     }),
     [rows, window, plot, widePlot, narrow, solo, axes, peak, has, availability, hours, memTotal, swapTotal, diskTotal, stage],
   )
-  const [cpu, memory, network, disk, counts] = useStages(draw, 5)
+  const panels = useStages(draw, 5)
+  const [cpu, memory, network, disk, counts] = panels
+  const complete = panels.every((panel) => panel?.stage === stage)
 
   // A frame after the last stage's commit, by when it is on screen.
   useEffect(() => {
-    if (counts !== draw || !onDrawn) return
-    const id = requestAnimationFrame(() => onDrawn(draw.stage))
+    if (!complete || !onDrawn) return
+    const id = requestAnimationFrame(() => onDrawn(stage))
     return () => cancelAnimationFrame(id)
-  }, [counts, draw, onDrawn])
+  }, [complete, stage, onDrawn])
 
   return (
     <div className={RESOURCE_GRID}>

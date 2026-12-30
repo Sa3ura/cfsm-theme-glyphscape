@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { cancelFrame, requestBeat } from "@/lib/beat"
+import { GLOBE_BOX } from "@/components/HomeFrame"
 import { countryName } from "@/lib/countries"
 import { t } from "@/lib/i18n"
 import { isCardless } from "@/lib/pond"
@@ -230,7 +231,7 @@ export function Globe({ markers, selected, onPick }: {
   useEffect(() => {
     live.current = { markers, selected, onPick }
     wakeRef.current?.()
-  })
+  }, [markers, selected, onPick])
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current!
@@ -850,7 +851,7 @@ export function Globe({ markers, selected, onPick }: {
       data-pond-ignore=""
       data-sky-ignore=""
       // The same box as its stand-in in Regions.tsx, so nothing moves as it loads.
-      className="relative mx-auto aspect-square w-full max-w-[9.5rem] sm:max-w-[17rem] lg:max-w-[19rem]"
+      className={cn("relative", GLOBE_BOX)}
     >
       <canvas
         ref={canvasRef}

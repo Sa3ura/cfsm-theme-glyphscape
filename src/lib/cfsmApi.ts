@@ -6,7 +6,7 @@ import type {
   SiteConfig
 } from '@/types/cfsm'
 import { getApiBases } from './cfsmConfig'
-import { clearTurnstileCache, httpRequest, setTurnstileToken, type RequestOptions } from './cfsmHttp'
+import { clearTurnstileCache, getJwtToken, getTurnstileToken, getTurnstileVerified, httpRequest, setTurnstileToken, type RequestOptions } from './cfsmHttp'
 
 export const ALLOWED_HISTORY_HOURS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168] as const
 export type AllowedHours = (typeof ALLOWED_HISTORY_HOURS)[number]
@@ -22,70 +22,89 @@ export interface SiteConfigEntry {
   status: number
 }
 
-let cachedSiteConfigsPromise: Promise<SiteConfigEntry[]> | null = null
-let cachedSiteConfigsResult: SiteConfigEntry[] | null = null
+// Exactly one in-memory slot. An earlier request cannot repopulate a cache
+// cleared by a permission change, a different backend or a Turnstile exchange.
+type ConfigScope = ReturnType<typeof configScope>
+type ConfigRead = { scope: ConfigScope; request: Promise<SiteConfigEntry[]> }
+let configRead: ConfigRead | undefined
 
-export function resetSiteConfigCache() {
-  cachedSiteConfigsPromise = null
-  cachedSiteConfigsResult = null
+function configScope(options: RequestOptions) {
+  const turnstile = options.includeTurnstile ?? true
+  return {
+    bases: getApiBases(),
+    jwt: options.includeAuth === false ? '' : getJwtToken(),
+    token: (options.includeTurnstileToken ?? turnstile) ? getTurnstileToken() : '',
+    verified: (options.includeTurnstileVerified ?? turnstile) ? getTurnstileVerified() : ''
+  }
 }
 
-/**
- * Fetches GET /api/config once per lifecycle across all configured apiBases
- * and caches the resolved result in memory.
- */
+export function resetSiteConfigCache() {
+  configRead = undefined
+}
+
 export async function loadSiteConfigsOnce(options: RequestOptions = {}): Promise<SiteConfigEntry[]> {
-  if (cachedSiteConfigsResult) {
-    return cachedSiteConfigsResult
-  }
-  if (cachedSiteConfigsPromise) {
-    return cachedSiteConfigsPromise
+  const scope = configScope(options)
+  const cached = configRead
+  if (cached && cached.scope.bases === scope.bases && cached.scope.jwt === scope.jwt &&
+      cached.scope.token === scope.token && cached.scope.verified === scope.verified) {
+    return cached.request
   }
 
-  cachedSiteConfigsPromise = (async () => {
-    const bases = getApiBases()
-    const results = await Promise.all(
-      bases.map(async (baseUrl): Promise<SiteConfigEntry> => {
-        const res = await httpRequest<SiteConfig>('GET', baseUrl, '/api/config', undefined, {
-          includeAuth: true,
-          includeTurnstile: true,
-          timeoutMs: 15000,
-          ...options
+  const request = Promise.all(
+    scope.bases.map(async (baseUrl): Promise<SiteConfigEntry> => {
+      const res = await httpRequest<SiteConfig>('GET', baseUrl, '/api/config', undefined, {
+        includeAuth: true,
+        includeTurnstile: true,
+        timeoutMs: 15000,
+        ...options
+      })
+      if (res.status === 403 || res.timeout) {
+        clearTurnstileCache()
+        const retry = await httpRequest<SiteConfig>('GET', baseUrl, '/api/config', undefined, {
+          includeAuth: options.includeAuth ?? true,
+          includeTurnstile: false,
+          includeTurnstileToken: false,
+          includeTurnstileVerified: false,
+          timeoutMs: 15000
         })
-        if (res.status === 403 || res.timeout) {
-          clearTurnstileCache()
-          const retry = await httpRequest<SiteConfig>('GET', baseUrl, '/api/config', undefined, {
-            includeAuth: true,
-            includeTurnstile: false,
-            includeTurnstileToken: false,
-            includeTurnstileVerified: false,
-            timeoutMs: 15000
-          })
-          return {
-            baseUrl,
-            config: retry.data ?? null,
-            error: retry.error,
-            status: retry.status
-          }
-        }
         return {
           baseUrl,
-          config: res.data ?? null,
-          error: res.error,
-          status: res.status
+          config: retry.data ?? null,
+          error: retry.error,
+          status: retry.status
         }
-      })
-    )
+      }
+      return {
+        baseUrl,
+        config: res.data ?? null,
+        error: res.error,
+        status: res.status
+      }
+    })
+  )
+  return rememberConfig(scope, request)
+}
 
-    if (results.some(r => r.config !== null)) {
-      cachedSiteConfigsResult = results
-    } else {
-      cachedSiteConfigsPromise = null
+async function rememberConfig(scope: ConfigScope, request: Promise<SiteConfigEntry[]>) {
+  configRead = { scope, request }
+  try {
+    const results = await request
+    if (configRead?.request === request) {
+      if (!results.some(r => r.config !== null)) resetSiteConfigCache()
+      else {
+        // A successful challenge consumes the one-time token. Bind the
+        // result only to the verified token returned by this very request.
+        const verified = getTurnstileVerified()
+        if (verified && results.some(r => r.config?.turnstile_verified === verified)) {
+          configRead.scope = { ...scope, token: '', verified }
+        }
+      }
     }
     return results
-  })()
-
-  return cachedSiteConfigsPromise
+  } catch (err) {
+    if (configRead?.request === request) resetSiteConfigCache()
+    throw err
+  }
 }
 
 /**
@@ -93,9 +112,9 @@ export async function loadSiteConfigsOnce(options: RequestOptions = {}): Promise
  */
 export async function verifyTurnstileToken(token: string, options: RequestOptions = {}): Promise<SiteConfigEntry[]> {
   setTurnstileToken(token)
-  const bases = getApiBases()
-  const results = await Promise.all(
-    bases.map(async (baseUrl): Promise<SiteConfigEntry> => {
+  const scope = configScope({ includeTurnstileVerified: false, ...options })
+  const request = Promise.all(
+    scope.bases.map(async (baseUrl): Promise<SiteConfigEntry> => {
       const res = await httpRequest<SiteConfig>('GET', baseUrl, '/api/config', undefined, {
         includeAuth: true,
         includeTurnstile: true,
@@ -112,11 +131,7 @@ export async function verifyTurnstileToken(token: string, options: RequestOption
       }
     })
   )
-  if (results.some(r => r.config !== null)) {
-    cachedSiteConfigsResult = results
-    cachedSiteConfigsPromise = Promise.resolve(results)
-  }
-  return results
+  return rememberConfig(scope, request)
 }
 
 export interface AggregatedServersResult {
