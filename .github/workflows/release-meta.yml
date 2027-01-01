@@ -1,0 +1,63 @@
+name: Sync latest stable release
+
+on:
+  release:
+    types: [published, released]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: glyphscape-release-meta
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'Sa3ura/cfsm-theme-glyphscape' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Check latest release and prepare manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=()
+          existing=$(git ls-remote --heads origin refs/heads/release-meta)
+          if [[ -n "$existing" ]]; then
+            git fetch --no-tags origin refs/heads/release-meta
+            git show FETCH_HEAD:latest.json > "$RUNNER_TEMP/current.json"
+            current=("$RUNNER_TEMP/current.json")
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
+            node scripts/release-meta.mjs "${current[@]}" > "$RUNNER_TEMP/latest.json"
+
+      - name: Publish only latest.json to release-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s "$RUNNER_TEMP/latest.json" ]]; then
+            echo "No release metadata changes."
+            exit 0
+          fi
+          if [[ -f "$RUNNER_TEMP/current.json" ]]; then
+            git switch --detach FETCH_HEAD
+          else
+            git switch --orphan release-meta
+          fi
+          cp "$RUNNER_TEMP/latest.json" latest.json
+          git add -- latest.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Sync latest stable release metadata"
+          git push origin HEAD:refs/heads/release-meta
