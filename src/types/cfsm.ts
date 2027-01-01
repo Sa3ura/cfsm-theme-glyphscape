@@ -161,6 +161,7 @@ export interface GlyphscapeThemeOptions {
   show_groups?: boolean
   color_mode?: 'auto' | 'light' | 'dark'
   footer?: string
+  footer_layout?: 'centered' | 'split'
   show_price?: boolean
   show_cost?: boolean
   primary_currency?: 'CNY' | 'USD'

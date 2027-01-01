@@ -3,6 +3,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { FALLBACK_ICON_ATTR, KOI_ICON } from './src/lib/sceneIcons'
+import { readBuildInfo } from './scripts/build-info.mjs'
 
 const devProxyTarget = process.env.VITE_DEV_PROXY_TARGET || 'https://localhost:8787'
 
@@ -21,6 +22,7 @@ const defaultIcon = (): Plugin => ({
 
 export default defineConfig({
   base: './',
+  define: { __GLYPHSCAPE_BUILD__: JSON.stringify(readBuildInfo(__dirname)) },
   publicDir: false,
   plugins: [react(), tailwindcss(), defaultIcon()],
   resolve: {

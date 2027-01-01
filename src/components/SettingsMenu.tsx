@@ -576,6 +576,14 @@ export function SettingsMenu({
                 onChange={(val) => onUpdate({ primary_currency: val })}
               />
             </Item>
+            <Item i={row++}>
+              <Segmented
+                label={t("底栏布局")}
+                value={config.footer_layout}
+                items={[["centered", t("居中双行")], ["split", t("左右分栏")]]}
+                onChange={(val) => onUpdate({ footer_layout: val })}
+              />
+            </Item>
 
             <Heading i={row++}>{t("三网延迟")}</Heading>
             {switches([["show_ping", tk("显示三网延迟")]])}

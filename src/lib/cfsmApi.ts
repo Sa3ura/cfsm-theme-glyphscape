@@ -234,6 +234,10 @@ export async function saveThemeOptions(
     throw new Error('invalidThemeOptionsFormat')
   }
   const targetBase = baseUrl || getApiBases()[0]
+  // A late save must not clear or replace credentials issued while it was in flight.
+  const jwt = getJwtToken()
+  const token = getTurnstileToken()
+  const verified = getTurnstileVerified()
   return httpRequest<{ success: true; theme_options: GlyphscapeThemeOptions; message: string }>(
     'POST',
     targetBase,
@@ -245,7 +249,9 @@ export async function saveThemeOptions(
       includeTurnstileToken: turnstileEnabled,
       includeTurnstileVerified: turnstileEnabled,
       timeoutMs: 15000,
-      ...options
+      ...options,
+      isCurrent: () => jwt === getJwtToken() && token === getTurnstileToken() &&
+        verified === getTurnstileVerified() && (options.isCurrent?.() ?? true)
     }
   )
 }

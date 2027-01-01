@@ -5,6 +5,7 @@ import { hasVisibleBilling } from "@/lib/nodeStatus"
 import { LiveStatus } from "@/components/LiveStatus"
 import { maxProbeLines, PingConfig, usePingRanks } from "@/components/CardPing"
 import { EmptyState } from "@/components/EmptyState"
+import { Footer } from "@/components/Footer"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
 import { Regions } from "@/components/Regions"
 import { Hero } from "@/components/Hero"
@@ -18,6 +19,7 @@ import { Card } from "@/components/ui/card"
 import { useCfsmNodes, type Node } from "@/lib/api"
 import { loadSiteConfigsOnce, resetSiteConfigCache, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
+import { getJwtToken, STORAGE_KEYS } from "@/lib/cfsmHttp"
 import { t, tk, useLanguage } from "@/lib/i18n"
 import {
   clearLocalPrefs,
@@ -149,7 +151,13 @@ export default function App() {
 
   const [config, setConfig] = useState<Config>(() => sanitizeConfig(DEFAULTS))
 
-  const applySiteEntries = useCallback((entries: SiteConfigEntry[]) => {
+  const [themeAccessRevoked, setThemeAccessRevoked] = useState(false)
+  const configJwt = useRef("")
+  const applySiteEntries = useCallback((entries: SiteConfigEntry[], jwt: string) => {
+    // A second config response can clear the shared JWT without a storage event.
+    // An unchanged empty JWT is valid for a cookie-authenticated administrator.
+    configJwt.current = jwt
+    if (jwt !== getJwtToken()) setThemeAccessRevoked(true)
     setSites(entries)
     const primary = entries.find((e) => e.config)?.config ?? null
     if (!primary) {
@@ -174,8 +182,9 @@ export default function App() {
     setConfigLoading(true)
     setConfigError(null)
     try {
+      const jwt = getJwtToken()
       const entries = await loadSiteConfigsOnce()
-      applySiteEntries(entries)
+      applySiteEntries(entries, jwt)
     } catch (err) {
       setConfigError(err instanceof Error ? err.message : tk("加载站点配置失败"))
     } finally {
@@ -219,8 +228,9 @@ export default function App() {
   )
 
   const handleTurnstileVerified = useCallback(async (token: string) => {
+    const jwt = getJwtToken()
     const entries = await verifyTurnstileToken(token)
-    applySiteEntries(entries)
+    applySiteEntries(entries, jwt)
   }, [applySiteEntries])
 
   const handleUnauthorized = useCallback(() => {
@@ -239,6 +249,39 @@ export default function App() {
   }, [])
 
   const canFetchServers = !configLoading && !configError && !!primaryConfig && !authRequired && !turnstileRequired
+  // A fallback can supply public display data, never authority to write to the first base.
+  const themeAdmin = canFetchServers && !themeAccessRevoked && sites[0]?.baseUrl === getApiBases()[0] &&
+    sites[0].config?.authorization === true ? sites[0] : null
+  const activeAdmin = useRef<SiteConfigEntry | null>(null)
+  useLayoutEffect(() => {
+    activeAdmin.current = themeAdmin
+    return () => { activeAdmin.current = null }
+  }, [themeAdmin])
+  const revokeThemeAccess = useCallback(() => {
+    activeAdmin.current = null
+    configJwt.current = ""
+    resetSiteConfigCache()
+    setThemeAccessRevoked(true)
+  }, [])
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== STORAGE_KEYS.JWT_TOKEN) return
+      revokeThemeAccess()
+    }
+    // Same-document storage changes have no storage event. Check on interaction,
+    // without polling or reading localStorage on every live metrics render.
+    const checkSession = () => {
+      if (activeAdmin.current && configJwt.current !== getJwtToken()) revokeThemeAccess()
+    }
+    window.addEventListener("storage", onStorage)
+    window.addEventListener("focus", checkSession)
+    window.addEventListener("click", checkSession)
+    return () => {
+      window.removeEventListener("storage", onStorage)
+      window.removeEventListener("focus", checkSession)
+      window.removeEventListener("click", checkSession)
+    }
+  }, [revokeThemeAccess])
   const { route, go, setTab: setDetailTab } = useNodeRoute(canFetchServers)
   const { id: open, tab: detailTab } = route
 
@@ -409,13 +452,25 @@ export default function App() {
   }, [])
 
   const handleSaveServerConfig = useCallback(async () => {
-    const primaryBase = getApiBases()[0]
-    const res = await persistConfigToServer(config, primaryConfig, primaryBase)
+    const changed = tk("登录或验证状态已变化，请刷新页面后重试")
+    const revoke = (message: string) => {
+      revokeThemeAccess()
+      return { ok: false, message }
+    }
+    const isCurrent = () => themeAdmin === activeAdmin.current
+    if (!themeAdmin || !isCurrent()) return { ok: false, message: changed }
+    if (configJwt.current !== getJwtToken()) return revoke(changed)
+    const res = await persistConfigToServer(config, themeAdmin.config, themeAdmin.baseUrl, isCurrent)
+    if (!isCurrent()) return { ok: false, message: changed }
+    if (res.stale) return revoke(changed)
+    if (res.status === 401) return revoke(tk("登录已失效，请重新登录后刷新页面"))
+    if (res.status === 403) return revoke(tk("安全验证已失效，请刷新页面重新验证"))
+    if (configJwt.current !== getJwtToken()) return revoke(changed)
     if (res.status === 200 && res.data) {
       const savedOpts = res.data.theme_options
       setSites((prev) =>
         prev.map((entry) =>
-          entry.config && (entry.baseUrl === primaryBase || entry.config === primaryConfig)
+          entry.config && entry === themeAdmin
             ? { ...entry, config: { ...entry.config, theme_options: savedOpts } }
             : entry,
         ),
@@ -423,7 +478,7 @@ export default function App() {
       return { ok: true, message: tk("已保存至服务端") }
     }
     return { ok: false, message: res.error || tk("保存失败（需要管理员权限）") }
-  }, [config, primaryConfig])
+  }, [config, themeAdmin, revokeThemeAccess])
 
   const handleResetLocalConfig = useCallback(() => {
     clearLocalPrefs()
@@ -525,7 +580,7 @@ export default function App() {
                 <SettingsMenu
                   config={config}
                   nodes={nodes ?? NO_NODES}
-                  authorized={authorized}
+                  authorized={!!themeAdmin}
                   onUpdate={updateLocalConfig}
                   onSaveServer={handleSaveServerConfig}
                   onResetLocal={handleResetLocalConfig}
@@ -659,27 +714,8 @@ export default function App() {
           )}
         </main>
 
-        <footer ref={footRef} className="mx-auto w-full max-w-[1320px] px-4 pt-4 pb-10 text-center text-xs text-muted-foreground sm:px-6">
-          {config.footer.trim() && <p className="mb-1 break-words">{config.footer.trim()}</p>}
-          <p>
-            <a
-              className="hover:text-foreground max-sm:mb-1 max-sm:block"
-              href="https://github.com/huilang-me/CF-Server-Monitor/"
-              target="_blank"
-              rel="noreferrer"
-              title={primaryConfig?.version ? `Version ${primaryConfig.version}` : "CF Server Monitor"}
-            >
-              Powered by CF Server Monitor
-            </a>
-            <span className="mx-1.5 opacity-50 max-sm:hidden">·</span>
-            <a className="hover:text-foreground" href="https://github.com/Sa3ura/cfsm-theme-glyphscape" target="_blank" rel="noreferrer">cfsm-theme-glyphscape</a>
-            {" "}
-            <span className="opacity-75 max-sm:whitespace-nowrap">
-              ({t("基于")}{" "}
-              <a className="hover:text-foreground" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>)
-            </span>
-          </p>
-        </footer>
+        <Footer ref={footRef} layout={config.footer_layout} text={config.footer} lang={lang}
+          version={primaryConfig?.version} latest={themeAdmin?.config?.last_workers_version} />
       </div>
     </PingConfig>
   )
