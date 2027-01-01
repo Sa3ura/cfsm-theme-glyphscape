@@ -20,6 +20,7 @@ import { useCfsmNodes, type Node } from "@/lib/api"
 import { loadSiteConfigsOnce, resetSiteConfigCache, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
 import { getJwtToken, STORAGE_KEYS } from "@/lib/cfsmHttp"
+import { canCheckTheme, fetchThemeRelease, themeBuild, type ThemeCheck } from "@/lib/themeUpdate"
 import { t, tk, useLanguage } from "@/lib/i18n"
 import {
   clearLocalPrefs,
@@ -282,6 +283,41 @@ export default function App() {
       window.removeEventListener("click", checkSession)
     }
   }, [revokeThemeAccess])
+
+  const [themeCheck, setThemeCheck] = useState<ThemeCheck>({ status: "idle" })
+  const pendingCheck = useRef<AbortController | null>(null)
+  // Saving defaults replaces the config object without changing the admin site.
+  const adminBase = themeAdmin?.baseUrl
+  useLayoutEffect(() => {
+    setThemeCheck({ status: "idle" })
+    return () => {
+      pendingCheck.current?.abort()
+      pendingCheck.current = null
+    }
+  }, [adminBase])
+
+  async function checkThemeUpdate() {
+    if (!themeAdmin || activeAdmin.current !== themeAdmin || pendingCheck.current || !canCheckTheme(themeBuild)) return
+    if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+    const controller = new AbortController()
+    pendingCheck.current = controller
+    setThemeCheck({ status: "checking" })
+    const timer = window.setTimeout(() => controller.abort(), 5000)
+    let result: ThemeCheck
+    try {
+      result = await fetchThemeRelease(themeBuild.version, controller.signal)
+    } catch {
+      result = { status: "error" }
+    } finally {
+      window.clearTimeout(timer)
+    }
+    if (pendingCheck.current !== controller) return
+    pendingCheck.current = null
+    if (activeAdmin.current?.baseUrl !== adminBase) return
+    if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+    setThemeCheck(result)
+  }
+
   const { route, go, setTab: setDetailTab } = useNodeRoute(canFetchServers)
   const { id: open, tab: detailTab } = route
 
@@ -581,6 +617,7 @@ export default function App() {
                   config={config}
                   nodes={nodes ?? NO_NODES}
                   authorized={!!themeAdmin}
+                  themeUpdate={themeAdmin ? { check: themeCheck, onCheck: checkThemeUpdate } : undefined}
                   onUpdate={updateLocalConfig}
                   onSaveServer={handleSaveServerConfig}
                   onResetLocal={handleResetLocalConfig}
@@ -715,6 +752,7 @@ export default function App() {
         </main>
 
         <Footer ref={footRef} layout={config.footer_layout} text={config.footer} lang={lang}
+          themeRelease={themeAdmin && themeCheck.status === "newer" ? themeCheck : undefined}
           version={primaryConfig?.version} latest={themeAdmin?.config?.last_workers_version} />
       </div>
     </PingConfig>
