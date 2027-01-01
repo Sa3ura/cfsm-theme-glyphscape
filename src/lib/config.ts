@@ -9,6 +9,7 @@ export type Config = {
   show_groups: boolean
   color_mode: 'auto' | 'light' | 'dark'
   footer: string
+  footer_layout: 'centered' | 'split'
   show_price: boolean
   show_cost: boolean
   primary_currency: 'CNY' | 'USD'
@@ -34,6 +35,7 @@ export const DEFAULTS: Config = {
   show_groups: true,
   color_mode: 'auto',
   footer: '',
+  footer_layout: 'centered',
   show_price: true,
   show_cost: true,
   primary_currency: 'CNY',
@@ -55,6 +57,11 @@ const LOCAL_PREFS_KEY = 'glyphscape:local_prefs'
 function normalizeColorMode(v: unknown): Config['color_mode'] {
   if (v === 'light' || v === 'dark' || v === 'auto') return v
   return DEFAULTS.color_mode
+}
+
+function normalizeFooterLayout(v: unknown): Config['footer_layout'] {
+  if (v === 'centered' || v === 'split') return v
+  return DEFAULTS.footer_layout
 }
 
 function normalizeCurrency(v: unknown): Config['primary_currency'] {
@@ -110,6 +117,7 @@ export function sanitizeConfig(raw: Record<string, unknown> | undefined | null):
     show_groups: boolOrDefault(src.show_groups, DEFAULTS.show_groups),
     color_mode: normalizeColorMode(src.color_mode),
     footer: strOrDefault(src.footer, DEFAULTS.footer),
+    footer_layout: normalizeFooterLayout(src.footer_layout),
     show_price: boolOrDefault(src.show_price, DEFAULTS.show_price),
     show_cost: boolOrDefault(src.show_cost, DEFAULTS.show_cost),
     primary_currency: normalizeCurrency(src.primary_currency),
@@ -167,8 +175,9 @@ export function hydrateConfig(siteConfig: SiteConfig | null): Config {
 export async function persistConfigToServer(
   cfg: Config,
   siteConfig: SiteConfig | null,
-  baseUrl?: string
+  baseUrl?: string,
+  isCurrent?: () => boolean
 ) {
   const payload: GlyphscapeThemeOptions = { ...cfg }
-  return saveThemeOptions(payload, Boolean(siteConfig?.turnstile_enabled), baseUrl)
+  return saveThemeOptions(payload, Boolean(siteConfig?.turnstile_enabled), baseUrl, { isCurrent })
 }

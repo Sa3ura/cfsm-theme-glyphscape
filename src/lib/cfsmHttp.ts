@@ -15,6 +15,7 @@ export interface HttpResponse<T = unknown> {
   baseUrl: string
   timeout?: boolean
   corsError?: boolean
+  stale?: boolean
 }
 
 export interface RequestOptions {
@@ -26,6 +27,8 @@ export interface RequestOptions {
   timeoutMs?: number
   onUnauthorized?: (baseUrl: string) => void
   onForbidden?: (baseUrl: string) => void
+  /** Optional guard for writes whose response belongs to a previous session. */
+  isCurrent?: () => boolean
 }
 
 export function getJwtToken(): string {
@@ -138,6 +141,7 @@ export async function parseAndHandleResponse<T = unknown>(
   baseUrl: string,
   options: RequestOptions = {}
 ): Promise<HttpResponse<T>> {
+  if (options.isCurrent && !options.isCurrent()) return { status: res.status, baseUrl, stale: true }
   if (res.status === 401) {
     clearJwtToken()
     options.onUnauthorized?.(baseUrl)
@@ -167,6 +171,7 @@ export async function parseAndHandleResponse<T = unknown>(
 
   try {
     const data = (await res.json()) as T & { turnstile_verified?: string | null }
+    if (options.isCurrent && !options.isCurrent()) return { status: res.status, baseUrl, stale: true }
     if (data && typeof data === 'object' && data.turnstile_verified) {
       setTurnstileVerified(data.turnstile_verified)
     }

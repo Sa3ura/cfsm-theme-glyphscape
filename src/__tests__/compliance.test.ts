@@ -32,7 +32,7 @@ import {
   STORAGE_KEYS
 } from '@/lib/cfsmHttp'
 import { mergeServerMetrics, preserveLiveLatencyWindow } from '@/lib/cfsmWs'
-import { DEFAULTS, hydrateConfig, persistConfigToServer, sanitizeConfig } from '@/lib/config'
+import { clearLocalPrefs, DEFAULTS, hydrateConfig, persistConfigToServer, sanitizeConfig, writeLocalPrefs } from '@/lib/config'
 import {
   FALLBACK_ICON_ATTR,
   getInitialInjectedLogo,
@@ -441,6 +441,35 @@ describe('CF-Server-Monitor Glyphscape compliance', () => {
     syncDocumentFavicon('data:image/x-icon;base64,AAABAAE=', true)
     expect(shortcut.getAttribute('href')).toBe('data:image/x-icon;base64,AAABAAE=')
     expect(shortcut.hasAttribute(FALLBACK_ICON_ATTR)).toBe(false)
+  })
+
+  it('centers legacy or invalid footer layouts without losing custom text', () => {
+    expect(DEFAULTS.footer_layout).toBe('centered')
+    for (const footer_layout of [undefined, null, false, 'grid', ['split']]) {
+      expect(sanitizeConfig({ footer: 'Yori', footer_layout })).toMatchObject({ footer: 'Yori', footer_layout: 'centered' })
+    }
+  })
+
+  it('overrides and resets the site footer layout locally and persists it with existing preferences', async () => {
+    const site: SiteConfig = {
+      version: '2.8.8', is_public: true, authorization: true, turnstile_enabled: false,
+      turnstile_site_key: '', site_title: 'Test', verified: true, turnstile_verified: null,
+      frontend_ws_timeout_minutes: 0, long_history_points: 120,
+      theme_options: { footer: 'Yori', footer_layout: 'split', scene: 'wraith', ping_probes: 'ct,node_1,*' }
+    }
+    writeLocalPrefs({ show_price: false })
+    expect(hydrateConfig(site)).toMatchObject({ footer_layout: 'split', show_price: false })
+    writeLocalPrefs({ footer_layout: 'centered' })
+    expect(hydrateConfig(site)).toMatchObject({ footer_layout: 'centered', footer: 'Yori' })
+    clearLocalPrefs()
+    const restored = hydrateConfig(site)
+    expect(restored).toMatchObject(site.theme_options)
+
+    const request = vi.fn().mockResolvedValue(Response.json({ success: true, theme_options: site.theme_options }))
+    vi.stubGlobal('fetch', request)
+    await persistConfigToServer(restored, site, '')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(request.mock.calls[0][1].body).theme_options).toMatchObject(site.theme_options)
   })
 
   it('hydrates and persists default scene (pond / wraith / off) via theme_options', async () => {
