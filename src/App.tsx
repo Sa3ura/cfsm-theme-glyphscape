@@ -44,8 +44,8 @@ import type { SiteConfig } from "@/types/cfsm"
 
 const NO_NODES: Node[] = []
 
-function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
-  document.title = [nodeName, siteName || "CF Server Monitor"].filter(Boolean).join(" · ")
+function syncTitle(nodeName: string | undefined, siteName: string) {
+  document.title = [nodeName, siteName].filter(Boolean).join(" · ")
 }
 
 const detail = chunk(() => import("@/components/NodeDetail").then((m) => m.NodeDetail))
@@ -202,6 +202,10 @@ export default function App() {
     () => sites.find((e) => e.config)?.config ?? null,
     [sites],
   )
+  // Capture the HTML title before a node detail can add its own prefix.
+  const [initialTitle] = useState(() => document.title.trim() || "CF Server Monitor")
+  const configuredTitle = typeof primaryConfig?.site_title === "string" ? primaryConfig.site_title.trim() : ""
+  const siteTitle = configuredTitle || initialTitle
   // Follows the admin panel's language. Hero and the list are keyed on it so their
   // memoised components re-read `t`; everything else re-renders with App.
   const { lang, pref: langPref, foreign: langForeign, choose: chooseLang } = useLanguage(primaryConfig?.default_language)
@@ -388,7 +392,7 @@ export default function App() {
     }
   }, [open, nodes, config.show_groups, view.group, view.region, filters])
 
-  useEffect(() => syncTitle(selected?.name, primaryConfig?.site_title), [selected?.name, primaryConfig?.site_title])
+  useEffect(() => syncTitle(selected?.name, siteTitle), [selected?.name, siteTitle])
 
   const updateLocalConfig = useCallback((patch: Partial<Config>) => {
     if (patch.scene !== undefined || patch.pond !== undefined) {
@@ -502,7 +506,7 @@ export default function App() {
                 onError={hasCustomLogo && !logoFailed ? () => setLogoFailed(true) : undefined}
                 className="size-5 shrink-0 rounded-[4px] object-contain"
               />
-              <span className="truncate text-[15px]">{primaryConfig?.site_title || "CF Server Monitor"}</span>
+              <span className="truncate text-[15px]">{siteTitle}</span>
             </button>
             <div data-pond-avoid="" data-pond-dim="box" data-sky-dim="" className="flex shrink-0 items-center gap-1 max-sm:gap-0">
               <a
