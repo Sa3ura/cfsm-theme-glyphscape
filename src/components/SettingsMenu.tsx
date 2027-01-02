@@ -4,7 +4,7 @@ import { ALL_PROBES, AUTO_PROBES, availableProbes, isProbeKey, probeTerms } from
 import type { Node as MonitorNode } from "@/lib/api"
 import type { Config } from "@/lib/config"
 import { getLang, LANG_LABELS, LANGS, t, tk, type Lang } from "@/lib/i18n"
-import { canCheckTheme, releasesUrl, themeBuild, type ThemeCheck } from "@/lib/themeUpdate"
+import { canCheckTheme, releasesUrl, themeBuild, type ThemeCheck, type ThemeUpdatePrefs } from "@/lib/themeUpdate"
 import { cn } from "@/lib/utils"
 
 const BUTTON_CLS =
@@ -418,11 +418,33 @@ function Heading({ i, children }: { i: number; children: ReactNode }) {
 
 type SwitchKey = { [K in keyof Config]: Config[K] extends boolean ? K : never }[keyof Config]
 
-function ThemeUpdate({ check, onCheck }: { check: ThemeCheck; onCheck: () => void }) {
+type ThemeUpdateProps = {
+  check: ThemeCheck
+  onCheck: () => void
+  prefs: ThemeUpdatePrefs
+  onChange: (patch: Partial<ThemeUpdatePrefs>) => void
+}
+
+function ThemeUpdate({ check, onCheck, prefs, onChange }: ThemeUpdateProps) {
   const busy = check.status === "checking"
+  const ignored = prefs.mode !== "off" && check.status === "newer" && prefs.ignoredVersion === check.version
   const link = "inline-flex items-center gap-1 hover:underline underline-offset-4"
   return (
     <div className="space-y-1.5">
+      {canCheckTheme(themeBuild) && <>
+        <Segmented<ThemeUpdatePrefs["mode"]>
+          stack label={t("检查方式")}
+          value={prefs.mode}
+          items={[["manual", t("仅手动")], ["auto", t("自动检查")], ["off", t("关闭提醒")]]}
+          onChange={mode => onChange({ mode })}
+        />
+        <div className="text-muted-foreground">
+          {prefs.mode === "auto" ? t("每 24 小时最多自动检查一次") : t("仅在当前浏览器生效")}
+          {"checkedAt" in check && check.checkedAt && (
+            <div>{t("上次检查：{time}", { time: new Date(check.checkedAt).toLocaleString(getLang()) })}</div>
+          )}
+        </div>
+      </>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-muted-foreground">{t("当前版本")} <span className="font-mono">v{themeBuild.version}</span></span>
         {canCheckTheme(themeBuild) ? (
@@ -441,11 +463,19 @@ function ThemeUpdate({ check, onCheck }: { check: ThemeCheck; onCheck: () => voi
         {check.status === "error" && t("暂时无法检查更新，请稍后重试")}
         {check.status === "newer" && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-foreground">{t("有新版本 v{version}", { version: check.version })}</span>
+            <span className="text-foreground">
+              {ignored ? t("已忽略 v{version}", { version: check.version }) : t("有新版本 v{version}", { version: check.version })}
+            </span>
             <span>{new Date(check.publishedAt).toLocaleDateString(getLang())}</span>
             <a className={link} href={releasesUrl + "/tag/v" + check.version} target="_blank" rel="noreferrer">
               {t("查看更新说明")}<ExternalLink size={12} aria-hidden />
             </a>
+            {prefs.mode !== "off" && (
+              <button type="button" className={cn(link, "cursor-pointer")}
+                onClick={() => onChange({ ignoredVersion: ignored ? undefined : check.version })}>
+                {ignored ? t("恢复提醒") : t("忽略此版本")}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -469,7 +499,7 @@ export function SettingsMenu({
   /** The nodes on the page, for the probes the line picker offers. */
   nodes: readonly MonitorNode[]
   authorized: boolean
-  themeUpdate?: { check: ThemeCheck; onCheck: () => void }
+  themeUpdate?: ThemeUpdateProps
   onUpdate: (patch: Partial<Config>) => void
   onSaveServer: () => Promise<{ ok: boolean; message: string }>
   onResetLocal: () => void
