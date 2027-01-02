@@ -4,8 +4,8 @@ import type { Config } from "@/lib/config"
 import { t, type Lang } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { formatWorkerVersion, hasWorkerUpdate } from "@/lib/version"
+import { releasesUrl, themeBuild as build, type ThemeRelease } from "@/lib/themeUpdate"
 
-const build = __GLYPHSCAPE_BUILD__
 const hub = "https://github.com/huilang-me/CF-Server-Monitor/"
 const theme = "https://github.com/Sa3ura/cfsm-theme-glyphscape"
 const source = build.repository && `https://github.com/${build.repository}`
@@ -42,13 +42,14 @@ function DetailLink({ href, children }: { href: string; children: ReactNode }) {
   </a>
 }
 
-export const Footer = memo(function Footer({ ref, layout, text, lang, version, latest }: {
+export const Footer = memo(function Footer({ ref, layout, text, lang, version, latest, themeRelease }: {
   ref: Ref<HTMLElement>
   layout: Config["footer_layout"]
   text: string
   lang: Lang
   version?: string
   latest?: string | null
+  themeRelease?: ThemeRelease
 }) {
   const split = layout === "split"
   const current = formatWorkerVersion(version)
@@ -100,6 +101,20 @@ export const Footer = memo(function Footer({ ref, layout, text, lang, version, l
               <DetailLink href={source + "/commits/dist/"}>{t("构建记录")}</DetailLink>
             </div>}
           </VersionDetails>
+          {themeRelease && (
+            <VersionDetails title={t("主题有新版")} className="bg-warn/10 px-2 py-1 text-warn hover:bg-warn/20"
+              trigger={<><span className="size-1.5 rounded-full bg-current" />{t("主题有新版")}</>}>
+              <dl className={details}>
+                <dt>{t("当前版本")}</dt><dd className="font-mono">v{build.version}</dd>
+                <dt>{t("最新正式版")}</dt><dd className="font-mono">v{themeRelease.version}</dd>
+                <dt>{t("发布日期")}</dt><dd>{new Date(themeRelease.publishedAt).toLocaleDateString(lang)}</dd>
+              </dl>
+              <div className="mt-4 space-y-2 border-t pt-3 text-xs">
+                <p className="leading-relaxed text-muted-foreground">{t("可前往主题商店选择对应构建，或查看正式版安装说明。")}</p>
+                <DetailLink href={releasesUrl + "/tag/v" + themeRelease.version}>{t("查看更新说明")}</DetailLink>
+              </div>
+            </VersionDetails>
+          )}
           <span className={cn("whitespace-nowrap", split && "w-full sm:text-right")}>
             {!split && <span aria-hidden className="mr-2 opacity-50 max-sm:hidden">·</span>}
             {t("基于")} <a className={link} href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>

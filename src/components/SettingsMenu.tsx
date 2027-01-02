@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
-import { Check, GripVertical, SlidersHorizontal } from "lucide-react"
+import { Check, ExternalLink, GripVertical, LoaderCircle, SlidersHorizontal } from "lucide-react"
 import { ALL_PROBES, AUTO_PROBES, availableProbes, isProbeKey, probeTerms } from "@/components/CardPing"
 import type { Node as MonitorNode } from "@/lib/api"
 import type { Config } from "@/lib/config"
-import { LANG_LABELS, LANGS, t, tk, type Lang } from "@/lib/i18n"
+import { getLang, LANG_LABELS, LANGS, t, tk, type Lang } from "@/lib/i18n"
+import { canCheckTheme, releasesUrl, themeBuild, type ThemeCheck } from "@/lib/themeUpdate"
 import { cn } from "@/lib/utils"
 
 const BUTTON_CLS =
@@ -417,10 +418,46 @@ function Heading({ i, children }: { i: number; children: ReactNode }) {
 
 type SwitchKey = { [K in keyof Config]: Config[K] extends boolean ? K : never }[keyof Config]
 
+function ThemeUpdate({ check, onCheck }: { check: ThemeCheck; onCheck: () => void }) {
+  const busy = check.status === "checking"
+  const link = "inline-flex items-center gap-1 hover:underline underline-offset-4"
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-muted-foreground">{t("当前版本")} <span className="font-mono">v{themeBuild.version}</span></span>
+        {canCheckTheme(themeBuild) ? (
+          <button type="button" disabled={busy} onClick={onCheck}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-secondary px-2 py-1 hover:bg-foreground/10 disabled:cursor-wait">
+            {busy && <LoaderCircle size={12} aria-hidden className="motion-safe:animate-spin" />}
+            {busy ? t("检查中…") : check.status === "idle" ? t("检查更新") : t("重新检查")}
+          </button>
+        ) : (
+          <a className={link} href={releasesUrl} target="_blank" rel="noreferrer">{t("查看正式版本")}<ExternalLink size={12} aria-hidden /></a>
+        )}
+      </div>
+      <div role="status" className="text-muted-foreground empty:hidden">
+        {check.status === "current" && t("已是最新正式版本")}
+        {check.status === "ahead" && t("当前版本高于最新正式版")}
+        {check.status === "error" && t("暂时无法检查更新，请稍后重试")}
+        {check.status === "newer" && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-foreground">{t("有新版本 v{version}", { version: check.version })}</span>
+            <span>{new Date(check.publishedAt).toLocaleDateString(getLang())}</span>
+            <a className={link} href={releasesUrl + "/tag/v" + check.version} target="_blank" rel="noreferrer">
+              {t("查看更新说明")}<ExternalLink size={12} aria-hidden />
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function SettingsMenu({
   config,
   nodes,
   authorized,
+  themeUpdate,
   onUpdate,
   onSaveServer,
   onResetLocal,
@@ -432,6 +469,7 @@ export function SettingsMenu({
   /** The nodes on the page, for the probes the line picker offers. */
   nodes: readonly MonitorNode[]
   authorized: boolean
+  themeUpdate?: { check: ThemeCheck; onCheck: () => void }
   onUpdate: (patch: Partial<Config>) => void
   onSaveServer: () => Promise<{ ok: boolean; message: string }>
   onResetLocal: () => void
@@ -584,6 +622,11 @@ export function SettingsMenu({
                 onChange={(val) => onUpdate({ footer_layout: val })}
               />
             </Item>
+
+            {authorized && themeUpdate && <>
+              <Heading i={row++}>{t("主题更新")}</Heading>
+              <Item i={row++}><ThemeUpdate {...themeUpdate} /></Item>
+            </>}
 
             <Heading i={row++}>{t("三网延迟")}</Heading>
             {switches([["show_ping", tk("显示三网延迟")]])}

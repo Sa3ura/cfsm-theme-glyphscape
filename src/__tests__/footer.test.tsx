@@ -5,7 +5,19 @@ import { afterEach, expect, it, vi } from "vitest"
 import { resetSiteConfigCache } from "@/lib/cfsmApi"
 import { resetApiBasesCache } from "@/lib/cfsmConfig"
 import { STORAGE_KEYS } from "@/lib/cfsmHttp"
+import * as themeUpdate from "@/lib/themeUpdate"
 import { version } from "../../package.json"
+
+// Only update tests need a fixed release. Public version tests use the real build.
+const stableBuild = {
+  ...__GLYPHSCAPE_BUILD__, version: "1.0.0", channel: "stable" as const, repository: "Sa3ura/cfsm-theme-glyphscape",
+}
+function mockThemeBuild(overrides: Partial<typeof themeUpdate.themeBuild> = {}) {
+  vi.spyOn(themeUpdate, "themeBuild", "get").mockReturnValue({ ...stableBuild, ...overrides })
+}
+
+const manifestUrl = "https://raw.githubusercontent.com/Sa3ura/cfsm-theme-glyphscape/release-meta/latest.json"
+const newer = { version: "99.1.0", publishedAt: "2027-01-02T12:00:00Z", url: "https://untrusted.example" }
 
 const bases = ["https://first.example", "https://second.example"]
 let root: Root
@@ -54,12 +66,14 @@ async function mount(first: boolean | null, second: boolean | 401 = false, save:
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   act(() => root.unmount())
   document.body.replaceChildren()
   document.querySelector('meta[name="apiBase"]')?.remove()
   localStorage.clear()
   resetSiteConfigCache()
   resetApiBasesCache()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -88,9 +102,12 @@ it("shows public versions and credits, switches layout in place and resets witho
 })
 
 it.each([false, null])("does not borrow admin access from a backup (primary %s)", async first => {
+  mockThemeBuild()
   await mount(first, true)
   await click("主题设置")
   expect(button("保存为全站默认设置")).toBeUndefined()
+  expect(button("检查更新")).toBeUndefined()
+  expect(document.body.textContent).not.toContain("主题更新")
   expect(footer().textContent).toContain(first === null ? "v2.7.0" : "v2.8.8 Beta4")
   expect(footer().textContent).not.toMatch(/上游有更新|2\.8\.9|3\.0\.0/)
 })
@@ -284,4 +301,160 @@ it("rechecks the session after the save response body finishes loading", async (
   expect(document.body.textContent).toContain("登录或验证状态已变化，请刷新页面后重试")
   await click("重置本地")
   expect(footer().dataset.layout).toBe("centered")
+})
+
+it.each([
+  { version: "1.1.0-rc.1", channel: "prerelease" as const },
+  { version: "1.0.0+local" },
+  { repository: "another/cfsm-theme-glyphscape" },
+  { repository: "" },
+])("offers only the releases link without extra requests for %j", async overrides => {
+  mockThemeBuild(overrides)
+  const requests = await mount(true)
+  await click("主题设置")
+  expect(button("检查更新")).toBeUndefined()
+  expect(button("主题有新版")).toBeUndefined()
+  const link = [...document.querySelectorAll<HTMLAnchorElement>('[role="dialog"] a')].find(a => a.textContent === "查看正式版本")
+  expect(link?.href).toBe("https://github.com/Sa3ura/cfsm-theme-glyphscape/releases")
+  expect(requests.mock.calls.map(([url]) => url).sort()).toEqual(
+    bases.flatMap(base => [base + "/api/config", base + "/api/servers"]).sort(),
+  )
+})
+
+it("only checks on demand, without passing site credentials or persisting the result", async () => {
+  mockThemeBuild()
+  localStorage.setItem(STORAGE_KEYS.JWT_TOKEN, "site-session")
+  localStorage.setItem(STORAGE_KEYS.TURNSTILE_VERIFIED, "verification")
+  const requests = await mount(true, true)
+  await click("主题设置")
+  expect(requests).toHaveBeenCalledTimes(4)
+  expect(button("主题有新版")).toBeUndefined()
+  const before = JSON.stringify(localStorage)
+  requests.mockResolvedValueOnce(Response.json(newer))
+  await click("检查更新")
+  expect(requests).toHaveBeenCalledTimes(5)
+  const [url, init] = requests.mock.calls[4]
+  expect(url).toBe(manifestUrl)
+  expect(init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" })
+  expect(init?.method ?? "GET").toBe("GET")
+  expect(init?.headers).toBeUndefined()
+  expect(init?.body).toBeUndefined()
+  expect(JSON.stringify(localStorage)).toBe(before)
+  expect(document.body.textContent).toContain("有新版本 v99.1.0")
+  const dialog = footer().querySelector<HTMLDialogElement>('dialog[aria-label="主题有新版"]')!
+  dialog.showModal = vi.fn()
+  await click("主题有新版")
+  expect(dialog.showModal).toHaveBeenCalledOnce()
+  expect(dialog.textContent).toContain("v" + stableBuild.version)
+  expect(dialog.querySelector("a")!.href).toBe("https://github.com/Sa3ura/cfsm-theme-glyphscape/releases/tag/v99.1.0")
+  expect(button("上游有更新")).toBeDefined()
+  await click("左右分栏")
+  await click("保存为全站默认设置")
+  expect(requests.mock.calls.slice(5).map(([url]) => url)).toEqual([
+    bases[0] + "/api/theme_options", ...bases.map(base => base + "/api/servers"),
+  ])
+  expect(requests.mock.calls[5][1]?.body).not.toContain("99.1.0")
+  expect(button("主题有新版")).toBeDefined()
+  await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEYS.JWT_TOKEN })) })
+  expect(button("主题有新版")).toBeUndefined()
+  expect(document.body.textContent).not.toContain("99.1.0")
+})
+
+it("supports cookie-only admins and replaces an older result on manual recheck", async () => {
+  mockThemeBuild()
+  const requests = await mount(true)
+  await click("主题设置")
+  requests.mockResolvedValueOnce(Response.json(newer))
+  await click("检查更新")
+  for (const [remote, message] of [[stableBuild.version, "已是最新正式版本"], ["0.0.0", "当前版本高于最新正式版"]]) {
+    requests.mockResolvedValueOnce(Response.json({ ...newer, version: remote }))
+    await click("重新检查")
+    expect(document.body.textContent).toContain(message)
+    expect(button("主题有新版")).toBeUndefined()
+  }
+  expect(requests).toHaveBeenCalledTimes(7)
+})
+
+it.each([401, 403, 500, 200])("isolates external errors (%i) from CFSM credentials", async status => {
+  mockThemeBuild()
+  localStorage.setItem(STORAGE_KEYS.JWT_TOKEN, "site-session")
+  localStorage.setItem(STORAGE_KEYS.TURNSTILE_VERIFIED, "verification")
+  const requests = await mount(true)
+  await click("主题设置")
+  requests.mockResolvedValueOnce(new Response("invalid", { status }))
+  await click("检查更新")
+  expect(document.body.textContent).toContain("暂时无法检查更新，请稍后重试")
+  expect(button("主题有新版")).toBeUndefined()
+  expect(button("保存为全站默认设置")).toBeDefined()
+  expect(localStorage.getItem(STORAGE_KEYS.JWT_TOKEN)).toBe("site-session")
+  expect(localStorage.getItem(STORAGE_KEYS.TURNSTILE_VERIFIED)).toBe("verification")
+  expect(requests).toHaveBeenCalledTimes(5)
+})
+
+it("rejects a changed JWT before the click reaches the window listener", async () => {
+  mockThemeBuild()
+  const requests = await mount(true)
+  await click("主题设置")
+  localStorage.setItem(STORAGE_KEYS.JWT_TOKEN, "replacement")
+  await click("检查更新")
+  expect(requests).toHaveBeenCalledTimes(4)
+  expect(button("检查更新")).toBeUndefined()
+})
+
+it("keeps one pending check across a successful save on the same site", async () => {
+  mockThemeBuild()
+  const requests = await mount(true)
+  await click("主题设置")
+  await click("左右分栏")
+  let finish!: (response: Response) => void
+  requests.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await click("检查更新")
+  const signal = requests.mock.calls.find(([url]) => url === manifestUrl)?.[1]?.signal
+  await click("保存为全站默认设置")
+  expect(document.body.textContent).toContain("已保存至服务端")
+  expect(signal?.aborted).toBe(false)
+  expect(button("检查中…")?.disabled).toBe(true)
+  expect(button("主题有新版")).toBeUndefined()
+  await act(async () => finish(Response.json(newer)))
+  expect(button("主题有新版")).toBeDefined()
+  expect(document.body.textContent).toContain("有新版本 v99.1.0")
+  expect(button("重新检查")?.disabled).toBe(false)
+  expect(requests.mock.calls.filter(([url]) => url === manifestUrl)).toHaveLength(1)
+})
+
+it.each(["storage", "silent", "save"])("discards a pending check on session loss via %s", async trigger => {
+  mockThemeBuild()
+  const requests = await mount(true, false, 403)
+  await click("主题设置")
+  let finish!: (response: Response) => void
+  requests.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const check = button("检查更新")!
+  await act(async () => { check.click(); check.click() })
+  expect(button("检查中…")?.disabled).toBe(true)
+  expect(requests).toHaveBeenCalledTimes(5)
+  if (trigger === "save") await click("保存为全站默认设置")
+  else if (trigger === "storage") await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: null })) })
+  else localStorage.setItem(STORAGE_KEYS.JWT_TOKEN, "replacement")
+  if (trigger !== "silent") expect(requests.mock.calls[4][1]?.signal?.aborted).toBe(true)
+  await act(async () => finish(Response.json(newer)))
+  expect(document.body.textContent).not.toContain("99.1.0")
+  expect(button("检查更新")).toBeUndefined()
+  expect(button("上游有更新")).toBeUndefined()
+})
+
+it("times out once, permits an explicit retry and cancels it on unmount", async () => {
+  mockThemeBuild()
+  const requests = await mount(true)
+  await click("主题设置")
+  vi.useFakeTimers()
+  requests.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener("abort", () => reject(new Error("aborted")))
+  }))
+  await click("检查更新")
+  await act(async () => vi.advanceTimersByTimeAsync(10000))
+  expect(requests).toHaveBeenCalledTimes(5)
+  expect(document.body.textContent).toContain("暂时无法检查更新，请稍后重试")
+  await click("重新检查")
+  await act(async () => root.render(null))
+  expect(requests.mock.calls[5][1]?.signal?.aborted).toBe(true)
 })
