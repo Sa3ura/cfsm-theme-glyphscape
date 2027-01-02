@@ -1,6 +1,6 @@
 {
   "name": "cfsm-theme-glyphscape",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Glyphscape (Inkpond) theme for CF-Server-Monitor: ASCII koi pond & ghost realm scenes, dot-matrix globe, three-network latency blocks, dual-currency cost conversion, and detail charts.",

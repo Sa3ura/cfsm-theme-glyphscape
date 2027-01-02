@@ -8,14 +8,26 @@ Glyphscape is a status page theme for [CF-Server-Monitor](https://github.com/hui
 
 ## Quick start
 
-In the CF-Server-Monitor admin panel, open **Appearance → Custom theme URL**, paste the following URL and save. Your existing Worker serves the theme without a local build.
+### Install from the theme store (recommended)
+
+Open the [theme store](https://github.com/huilang-me/CFSM-Theme-Store) in the admin panel, find **字景 · Glyphscape** and select **Load versions**. Choose a build, preview it and apply it. The store lists recent builds from the `dist` branch and pins your installation to the selected commit. Select another build to upgrade.
+
+### Install manually
+
+In the CF-Server-Monitor admin panel, open **Theme Store → Custom Theme URL**, paste the URL below and select **Apply Custom**. Your existing Worker serves the theme without a local build.
 
 ```text
 https://github.com/Sa3ura/cfsm-theme-glyphscape/tree/dist
 ```
 
-- **Follow updates** with the `dist` branch URL above. Branch content can stay cached for about an hour.
-- **Pin a build or roll back** by choosing a build from the [dist commit history](https://github.com/Sa3ura/cfsm-theme-glyphscape/commits/dist/). Replace the final `dist` in the URL with the full 40-character commit SHA. Choose a commit from the build branch. The `main` branch contains source code.
+| Installation | How updates work |
+|---|---|
+| Theme store | Your installation stays on the selected build until you choose another one. |
+| The `dist` URL above | Follows the latest build. Branch content can stay cached for about an hour. |
+| Commit SHA | Pins a specific build for a stable deployment or rollback. |
+| Release ZIP | Download and deploy each release yourself. |
+
+Find the pinned URL and ready-to-deploy ZIP for each release on the [Releases page](https://github.com/Sa3ura/cfsm-theme-glyphscape/releases). You can also replace the final `dist` in the URL above with a full 40-character SHA from the [dist commit history](https://github.com/Sa3ura/cfsm-theme-glyphscape/commits/dist/). The `main` branch and version tags contain source code and cannot serve as theme URLs.
 
 Open the homepage and check that nodes appear and transfer rates change as reports arrive. If you see an older version or a script returns 404, see Troubleshooting below.
 
@@ -92,6 +104,22 @@ The theme uses the site logo, favicon, default colors and language from the admi
 - **Monthly spend** converts recurring charges to monthly amounts in CNY or USD. Free plans and one-off purchases are excluded. Live exchange rates come from open.er-api.com and Frankfurter, with cached or built-in rates as a fallback.
 - **Remaining value** uses the current price, billing cycle and days left. Visitors need both prices and expiry dates to be public. Admin access is evaluated per site in multi-site views. Traffic reset dates use UTC.
 
+### Theme updates
+
+Admins of the first configured site can open **Theme settings → Theme updates** in the top-right corner to see the installed version, check for stable releases and manage alerts.
+
+| Check mode | Behavior |
+|---|---|
+| Manual (default) | Select **Check for updates** to retrieve the latest stable release. |
+| Automatic | Checks when you enter the homepage as needed, with a 24-hour local cache and no background polling. |
+| Mute alerts | Turns off automatic checks and footer alerts. Manual checks remain available. |
+
+When a check finds a newer release, you can read the release notes in settings. The footer shows **Theme update** only if alerts are enabled and you haven’t ignored that release. With alerts enabled, you can choose **Ignore this version** or **Resume alerts**. Ignoring one release leaves alerts for later versions enabled. Checking for updates never installs a theme or changes admin settings. Theme and backend alerts work independently.
+
+**Version comparison** uses stable version numbers only. Different commits or build dates for the same version do not trigger an alert. Builds ahead of the latest stable release never prompt a downgrade. On prerelease builds or builds without verified project metadata, use **View releases** to open the releases page.
+
+**Access and privacy** — In multi-site deployments, admin access to a secondary site alone does not enable update checks. Visitors make no update requests. Checks read a public release manifest from GitHub without sending site credentials or Turnstile tokens. Same-origin tabs sync the check mode and ignored version. They share cached results only in **Automatic** mode. This data stays in the current browser and is stored separately for each primary site.
+
 ### Optional return routes and service availability
 
 The [Sa3ura/CF-Server-Monitor fork](https://github.com/Sa3ura/CF-Server-Monitor) supplies these fields. The theme hides the corresponding sections when data is absent.
@@ -100,6 +128,18 @@ The [Sa3ura/CF-Server-Monitor fork](https://github.com/Sa3ura/CF-Server-Monitor)
 - **Streaming and AI access** comes from `unlock-check.sh`. Cards show the better IPv4 or IPv6 result for services such as NF, D+, YT, GPT, Claude, Gemini and TikTok. Details list each protocol separately. Green means available, yellow means limited, gray strikethrough means unavailable and a dashed border means the check failed. Results older than seven days are flagged. Enable public display of unlock results for anonymous visitors.
 
 ## Troubleshooting
+
+**Why does the store show a new build without an update alert?**
+
+The store lists `dist` builds. Alerts follow stable GitHub releases, and several builds can share a version number. The original v1.0.0 release package predates update checks and requires a one-time manual upgrade.
+
+**Why didn't I get an alert immediately after enabling automatic checks?**
+
+Automatic checks use a 24-hour local cache. The public manifest may also be cached briefly. Select **Check for updates** or **Check again** in **Theme updates** to check manually.
+
+**How do I upgrade or roll back to a specific version?**
+
+Choose another build in the store or use the pinned URL for that version on the [Releases page](https://github.com/Sa3ura/cfsm-theme-glyphscape/releases). For self-hosted deployments, download and deploy the corresponding release ZIP.
 
 **Still seeing the old theme, a blank page or a script 404 after an update?**
 
