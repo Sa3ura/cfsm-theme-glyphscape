@@ -176,8 +176,11 @@ export async function persistConfigToServer(
   cfg: Config,
   siteConfig: SiteConfig | null,
   baseUrl?: string,
-  isCurrent?: () => boolean
+  isCurrent?: () => boolean,
+  onAccessDenied?: () => void
 ) {
   const payload: GlyphscapeThemeOptions = { ...cfg }
-  return saveThemeOptions(payload, Boolean(siteConfig?.turnstile_enabled), baseUrl, { isCurrent })
+  return saveThemeOptions(payload, Boolean(siteConfig?.turnstile_enabled), baseUrl, {
+    isCurrent, onUnauthorized: onAccessDenied, onForbidden: onAccessDenied,
+  })
 }

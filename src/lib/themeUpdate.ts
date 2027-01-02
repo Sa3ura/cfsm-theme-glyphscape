@@ -12,7 +12,40 @@ export type ThemeRelease = {
   version: string
   publishedAt: string
 }
-export type ThemeCheck = ThemeRelease | { status: "idle" | "checking" | "error" }
+export type ThemeCheck = (ThemeRelease & { checkedAt?: number }) | { status: "idle" | "checking" | "error" }
+export type ThemeUpdatePrefs = { mode: "manual" | "auto" | "off"; ignoredVersion?: string }
+
+export function readThemePrefs(data: unknown): ThemeUpdatePrefs {
+  const { mode, ignoredVersion } = (data ?? {}) as Record<string, unknown>
+  return {
+    mode: mode === "auto" || mode === "off" ? mode : "manual",
+    ignoredVersion: typeof ignoredVersion === "string" && stable.test(ignoredVersion) ? ignoredVersion : undefined,
+  }
+}
+
+function fresh(time: unknown, now: number): time is number {
+  return typeof time === "number" && time > 0 && time <= now && now - time < 86400000
+}
+
+export function currentThemeCheck(check: ThemeCheck): ThemeCheck {
+  return "checkedAt" in check && !fresh(check.checkedAt, Date.now()) ? { status: "idle" } : check
+}
+
+// A failed attempt throttles automatic retries, but never extends the life of a result.
+export function readThemeCache(data: unknown, current: string, now = Date.now()) {
+  const { attemptedAt, checkedAt, release } = (data ?? {}) as Record<string, unknown>
+  const cache: { attemptedAt?: number; checkedAt?: number; release?: ThemeRelease } = {}
+  if (fresh(attemptedAt, now)) cache.attemptedAt = attemptedAt
+  if (fresh(checkedAt, now)) {
+    try {
+      cache.release = readThemeRelease(current, release)
+      cache.checkedAt = checkedAt
+    } catch {
+      // Invalid local metadata cannot be used to recommend an upgrade.
+    }
+  }
+  return cache
+}
 
 // Match scripts/release-meta.mjs. A pinned dist commit can differ from the
 // release commit even when both ship the same version.

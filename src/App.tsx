@@ -20,7 +20,9 @@ import { useCfsmNodes, type Node } from "@/lib/api"
 import { loadSiteConfigsOnce, resetSiteConfigCache, verifyTurnstileToken, type SiteConfigEntry } from "@/lib/cfsmApi"
 import { getAdminEntryUrl, getApiBases } from "@/lib/cfsmConfig"
 import { getJwtToken, STORAGE_KEYS } from "@/lib/cfsmHttp"
-import { canCheckTheme, fetchThemeRelease, themeBuild, type ThemeCheck } from "@/lib/themeUpdate"
+import {
+  canCheckTheme, currentThemeCheck, fetchThemeRelease, readThemeCache, readThemePrefs, themeBuild, type ThemeCheck, type ThemeUpdatePrefs,
+} from "@/lib/themeUpdate"
 import { t, tk, useLanguage } from "@/lib/i18n"
 import {
   clearLocalPrefs,
@@ -80,11 +82,22 @@ function stored(key: string): string | null {
     return null
   }
 }
+function storedJson(key: string): unknown {
+  try {
+    return JSON.parse(stored(key) ?? "null")
+  } catch {
+    return null
+  }
+}
 function store(key: string, value: string) {
+  tryStore(key, value)
+}
+function tryStore(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
+    return true
   } catch {
-    // ignore storage errors
+    return false
   }
 }
 function removeStored(key: string) {
@@ -234,12 +247,16 @@ export default function App() {
     applySiteEntries(entries, jwt)
   }, [applySiteEntries])
 
+  // Invalidate the check synchronously, before React commits the new auth gate.
+  const activeAdmin = useRef<SiteConfigEntry | null>(null)
   const handleUnauthorized = useCallback(() => {
+    activeAdmin.current = null
     resetSiteConfigCache()
     setAuthRequired(true)
   }, [])
 
   const handleForbidden = useCallback(() => {
+    activeAdmin.current = null
     resetSiteConfigCache()
     setTurnstileRequired(true)
   }, [])
@@ -253,7 +270,6 @@ export default function App() {
   // A fallback can supply public display data, never authority to write to the first base.
   const themeAdmin = canFetchServers && !themeAccessRevoked && sites[0]?.baseUrl === getApiBases()[0] &&
     sites[0].config?.authorization === true ? sites[0] : null
-  const activeAdmin = useRef<SiteConfigEntry | null>(null)
   useLayoutEffect(() => {
     activeAdmin.current = themeAdmin
     return () => { activeAdmin.current = null }
@@ -264,6 +280,8 @@ export default function App() {
     resetSiteConfigCache()
     setThemeAccessRevoked(true)
   }, [])
+  const [lastCheck, setThemeCheck] = useState<ThemeCheck>({ status: "idle" })
+  const themeCheck = currentThemeCheck(lastCheck)
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== null && event.key !== STORAGE_KEYS.JWT_TOKEN) return
@@ -272,7 +290,9 @@ export default function App() {
     // Same-document storage changes have no storage event. Check on interaction,
     // without polling or reading localStorage on every live metrics render.
     const checkSession = () => {
-      if (activeAdmin.current && configJwt.current !== getJwtToken()) revokeThemeAccess()
+      if (!activeAdmin.current) return
+      if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+      setThemeCheck(currentThemeCheck)
     }
     window.addEventListener("storage", onStorage)
     window.addEventListener("focus", checkSession)
@@ -284,42 +304,158 @@ export default function App() {
     }
   }, [revokeThemeAccess])
 
-  const [themeCheck, setThemeCheck] = useState<ThemeCheck>({ status: "idle" })
-  const pendingCheck = useRef<AbortController | null>(null)
+  const [updatePrefs, setUpdatePrefs] = useState<ThemeUpdatePrefs>({ mode: "manual" })
+  const pendingCheck = useRef<{ controller: AbortController; startedAt: number } | null>(null)
   // Saving defaults replaces the config object without changing the admin site.
   const adminBase = themeAdmin?.baseUrl
+  const prefsKey = "glyphscape:theme-update-prefs:" + adminBase
+  const cacheKey = "glyphscape:theme-update-cache:" + adminBase
+  const cancelCheck = useCallback(() => {
+    pendingCheck.current?.controller.abort()
+    pendingCheck.current = null
+  }, [])
   useLayoutEffect(() => {
     setThemeCheck({ status: "idle" })
-    return () => {
-      pendingCheck.current?.abort()
-      pendingCheck.current = null
+    if (!adminBase || !canCheckTheme(themeBuild)) {
+      setUpdatePrefs({ mode: "manual" })
+      return
     }
-  }, [adminBase])
+    setUpdatePrefs(readThemePrefs(storedJson(prefsKey)))
+    return cancelCheck
+  }, [adminBase, prefsKey, cancelCheck])
 
-  async function checkThemeUpdate() {
-    if (!themeAdmin || activeAdmin.current !== themeAdmin || pendingCheck.current || !canCheckTheme(themeBuild)) return
+  function applyUpdatePrefs(next: ThemeUpdatePrefs | null) {
+    // Switching to auto can reuse a manual request already in flight.
+    if (!next || (next.mode !== updatePrefs.mode && !(next.mode === "auto" && pendingCheck.current))) {
+      cancelCheck()
+      setThemeCheck({ status: "idle" })
+    }
+    setUpdatePrefs(next ?? { mode: "manual" })
+  }
+
+  // Compare request start times, not completion order. A storage event can arrive
+  // after our own response, so also check the shared result just before writing.
+  function applySharedResult(startedAt?: number) {
+    const cache = readThemeCache(storedJson(cacheKey), themeBuild.version)
+    if (!cache.release || (startedAt !== undefined && (cache.attemptedAt ?? 0) <= startedAt)) return false
+    cancelCheck()
+    setThemeCheck({ ...cache.release, checkedAt: cache.checkedAt })
+    return true
+  }
+  useEffect(() => {
+    if (!adminBase || !canCheckTheme(themeBuild)) return
+    const syncUpdate = (event: StorageEvent) => {
+      if (event.key !== prefsKey && event.key !== cacheKey) return
+      if (activeAdmin.current?.baseUrl !== adminBase) return
+      if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+      const data = storedJson(prefsKey)
+      const prefs = readThemePrefs(data)
+      if (event.key === prefsKey) applyUpdatePrefs(data ? prefs : null)
+      // The tab that enabled automatic checks owns the request. Other tabs only
+      // restore a completed result, even if the preference arrives before the attempt.
+      if (prefs.mode === "auto" && applySharedResult(pendingCheck.current?.startedAt)) setUpdatePrefs(prefs)
+    }
+    window.addEventListener("storage", syncUpdate)
+    return () => window.removeEventListener("storage", syncUpdate)
+  }, [adminBase, prefsKey, cacheKey, updatePrefs.mode, revokeThemeAccess])
+
+  function changeUpdatePrefs(patch: Partial<ThemeUpdatePrefs> | null) {
+    if (!themeAdmin || activeAdmin.current !== themeAdmin) return
     if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+    // A different tab may have changed the other field before its storage event arrives.
+    const latest = readThemePrefs(storedJson(prefsKey))
+    if (patch && "ignoredVersion" in patch && !patch.ignoredVersion && latest.ignoredVersion !== updatePrefs.ignoredVersion) {
+      return applyUpdatePrefs(latest)
+    }
+    let next = patch && { ...latest, ...patch }
+    if (!next) {
+      removeStored(prefsKey)
+      removeStored(cacheKey)
+    } else if (!tryStore(prefsKey, JSON.stringify(next))) {
+      // Do not revive an old opt-in on reload when storage is full.
+      removeStored(prefsKey)
+      if (next.mode === "auto") next = { ...next, mode: "manual" }
+    }
+    applyUpdatePrefs(next)
+    if (patch?.mode === "auto" && next?.mode === "auto" && updatePrefs.mode !== "auto" && (open === null || pendingCheck.current)) {
+      void checkThemeUpdate(true)
+    }
+  }
+
+  async function checkThemeUpdate(automatic = false) {
+    if (!themeAdmin || activeAdmin.current !== themeAdmin || !canCheckTheme(themeBuild)) return
+    if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+    const startedAt = pendingCheck.current?.startedAt ?? Date.now()
+    if (automatic) {
+      const prefs = readThemePrefs(storedJson(prefsKey))
+      if (prefs.mode !== "auto") return
+      const cache = readThemeCache(storedJson(cacheKey), themeBuild.version)
+      if (cache.release || cache.attemptedAt) {
+        if (pendingCheck.current) return
+        setUpdatePrefs(prefs)
+        setThemeCheck(cache.release ? { ...cache.release, checkedAt: cache.checkedAt } : { status: "idle" })
+        return
+      }
+      // An in-flight manual check can serve as this automatic attempt, too.
+      if (!tryStore(cacheKey, JSON.stringify({ attemptedAt: startedAt }))) {
+        changeUpdatePrefs({ mode: "manual" })
+        return
+      }
+    }
+    if (pendingCheck.current) return
     const controller = new AbortController()
-    pendingCheck.current = controller
+    pendingCheck.current = { controller, startedAt }
     setThemeCheck({ status: "checking" })
-    const timer = window.setTimeout(() => controller.abort(), 5000)
+    const failure: ThemeCheck = { status: automatic ? "idle" : "error" }
+    const timer = window.setTimeout(() => {
+      if (pendingCheck.current?.controller !== controller) return
+      controller.abort()
+      finish(failure)
+    }, 5000)
     let result: ThemeCheck
     try {
       result = await fetchThemeRelease(themeBuild.version, controller.signal)
     } catch {
-      result = { status: "error" }
+      result = failure
     } finally {
       window.clearTimeout(timer)
     }
-    if (pendingCheck.current !== controller) return
-    pendingCheck.current = null
-    if (activeAdmin.current?.baseUrl !== adminBase) return
-    if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
-    setThemeCheck(result)
+    finish(result)
+
+    function finish(result: ThemeCheck) {
+      if (pendingCheck.current?.controller !== controller) return
+      pendingCheck.current = null
+      if (activeAdmin.current?.baseUrl !== adminBase) return
+      if (configJwt.current !== getJwtToken()) return revokeThemeAccess()
+      const savedPrefs = storedJson(prefsKey)
+      const prefs = readThemePrefs(savedPrefs)
+      if (automatic && prefs.mode !== "auto") {
+        setUpdatePrefs(prefs)
+        setThemeCheck({ status: "idle" })
+        return
+      }
+      if (savedPrefs) setUpdatePrefs(prefs)
+      // An automatic failure can use any fresh success, even from an earlier request.
+      const fallback = automatic && result.status === "idle"
+      if (prefs.mode === "auto" && applySharedResult(fallback ? undefined : startedAt)) return
+      if ("version" in result && prefs.mode === "auto") {
+        const { version, publishedAt } = result
+        const checkedAt = Date.now()
+        if (tryStore(cacheKey, JSON.stringify({ attemptedAt: startedAt, checkedAt, release: { version, publishedAt } }))) {
+          result = { ...result, checkedAt }
+        } else {
+          changeUpdatePrefs({ mode: "manual" })
+        }
+      }
+      setThemeCheck(result)
+    }
   }
 
   const { route, go, setTab: setDetailTab } = useNodeRoute(canFetchServers)
   const { id: open, tab: detailTab } = route
+  useEffect(() => {
+    if (adminBase && open === null) void checkThemeUpdate(true)
+  }, [adminBase, open])
 
   const { nodes, error, wsDown, resumeWs, retryWs, reloadNow, retryLoad } = useCfsmNodes({
     ready: canFetchServers,
@@ -496,7 +632,7 @@ export default function App() {
     const isCurrent = () => themeAdmin === activeAdmin.current
     if (!themeAdmin || !isCurrent()) return { ok: false, message: changed }
     if (configJwt.current !== getJwtToken()) return revoke(changed)
-    const res = await persistConfigToServer(config, themeAdmin.config, themeAdmin.baseUrl, isCurrent)
+    const res = await persistConfigToServer(config, themeAdmin.config, themeAdmin.baseUrl, isCurrent, cancelCheck)
     if (!isCurrent()) return { ok: false, message: changed }
     if (res.stale) return revoke(changed)
     if (res.status === 401) return revoke(tk("登录已失效，请重新登录后刷新页面"))
@@ -514,7 +650,7 @@ export default function App() {
       return { ok: true, message: tk("已保存至服务端") }
     }
     return { ok: false, message: res.error || tk("保存失败（需要管理员权限）") }
-  }, [config, themeAdmin, revokeThemeAccess])
+  }, [config, themeAdmin, revokeThemeAccess, cancelCheck])
 
   const handleResetLocalConfig = useCallback(() => {
     clearLocalPrefs()
@@ -617,10 +753,15 @@ export default function App() {
                   config={config}
                   nodes={nodes ?? NO_NODES}
                   authorized={!!themeAdmin}
-                  themeUpdate={themeAdmin ? { check: themeCheck, onCheck: checkThemeUpdate } : undefined}
+                  themeUpdate={themeAdmin ? {
+                    check: themeCheck, onCheck: () => void checkThemeUpdate(), prefs: updatePrefs, onChange: changeUpdatePrefs,
+                  } : undefined}
                   onUpdate={updateLocalConfig}
                   onSaveServer={handleSaveServerConfig}
-                  onResetLocal={handleResetLocalConfig}
+                  onResetLocal={() => {
+                    handleResetLocalConfig()
+                    if (themeAdmin) changeUpdatePrefs(null)
+                  }}
                   lang={langPref}
                   langForeign={langForeign}
                   onLang={chooseLang}
@@ -752,7 +893,8 @@ export default function App() {
         </main>
 
         <Footer ref={footRef} layout={config.footer_layout} text={config.footer} lang={lang}
-          themeRelease={themeAdmin && themeCheck.status === "newer" ? themeCheck : undefined}
+          themeRelease={themeAdmin && updatePrefs.mode !== "off" && themeCheck.status === "newer" &&
+            themeCheck.version !== updatePrefs.ignoredVersion ? themeCheck : undefined}
           version={primaryConfig?.version} latest={themeAdmin?.config?.last_workers_version} />
       </div>
     </PingConfig>
